@@ -7,7 +7,7 @@ extends Node
 signal cambiato                                   ## soldi, cavalli, scorte o giorno cambiati
 signal apri_schermata(nome: String, arg: Dictionary)  ## l'app cambia schermata (vedi app.gd SCHERMATE)
 
-const PERCORSO := "user://criniera_save.json"
+const PERCORSO := "user://canter_save.json"
 const VERSIONE := 1
 
 var s: Dictionary = {}

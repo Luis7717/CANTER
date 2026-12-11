@@ -1,11 +1,11 @@
-; CRINIERA — gioco di scuderia, salto ostacoli, allevamento e passeggiate a cavallo (Godot 4.7, 2D, iPhone verticale).
+; CANTER — gioco di scuderia, salto ostacoli, allevamento e passeggiate a cavallo (Godot 4.7, 2D, iPhone verticale).
 ; Scritto a mano: se lo salvi dall'editor controlla nel diff che le impostazioni restino uguali.
 
 config_version=5
 
 [application]
 
-config/name="Criniera"
+config/name="Canter"
 config/description="La tua scuderia: cura, salto ostacoli, allevamento e passeggiate."
 config/version="0.1.0"
 run/main_scene="res://scenes/app.tscn"

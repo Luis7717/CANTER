@@ -141,7 +141,7 @@ func _steccato(ys: float) -> void:
 			# pannello pubblicitario della manifestazione
 			var r := Rect2(x + 4, ys - 2, CAMPATA - 8, 22)
 			draw_rect(r, Stile.VERDE)
-			draw_string(_font, r.position + Vector2(0, 16), "CRINIERA" if absi(i) % 2 == 0 else "CONCORSO",
+			draw_string(_font, r.position + Vector2(0, 16), "CANTER" if absi(i) % 2 == 0 else "CONCORSO",
 				HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, Stile.CARTA)
 		draw_rect(Rect2(x - 3, ys - 8, 6, 36), Color(0.97, 0.97, 0.95))
 		x += CAMPATA

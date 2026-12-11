@@ -1,4 +1,4 @@
-# CRINIERA — documento di progetto (il "contratto" del team)
+# CANTER — documento di progetto (il "contratto" del team)
 
 Gioco per iPhone per chi ama i cavalli: **giocatore adulto**, tono elegante e competente (termini equestri veri,
 genetica vera del mantello), niente infantilismi. Godot 4.7.2, 2D, **schermo verticale 390×844**, giocabile **con un
@@ -41,7 +41,7 @@ adatto e i valori predefiniti). Ogni schermata ha in alto a sinistra un tasto "�
 (`Gioco.apri("hub")` o la schermata madre). Usa `Stile` per sfondo, colonna con margini sicuri, titoli, tasti (alti
 almeno 52), barre. Aree tattili almeno 44×44.
 
-### Stato e salvataggio (`Gioco.s`, JSON in `user://criniera_save.json`)
+### Stato e salvataggio (`Gioco.s`, JSON in `user://canter_save.json`)
 `{v, giorno, soldi, prossimo_id, seme, cavalli:[...], scorte:{fieno, avena, carote, mele, zollette}, scoperte:{mantelli,
 motivi, razze} (id → giorno), record:{}, noleggio_stalloni:[]}`. Dopo il JSON **i numeri sono float**: leggili con
 `int()`/`float()`. Un modulo che vuole salvare dati suoi usa una sua chiave: `var st: Dictionary = Gioco.s.get_or_add("salto", {...})`

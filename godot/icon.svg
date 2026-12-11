@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Criniera: testa di cavallo di profilo (disegno originale), verde bosco, crema e oro. -->
+  <!-- Canter: testa di cavallo di profilo (disegno originale), verde bosco, crema e oro. -->
   <defs>
     <radialGradient id="fondo" cx="46%" cy="40%" r="75%">
       <stop offset="0" stop-color="#2f6046"/>

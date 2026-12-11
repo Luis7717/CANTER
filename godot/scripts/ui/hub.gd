@@ -51,7 +51,7 @@ func _ready() -> void:
 
 
 func _intestazione(v: VBoxContainer) -> void:
-	var t := Stile.titolo("Criniera")
+	var t := Stile.titolo("Canter")
 	t.add_theme_font_size_override("font_size", 34)
 	t.add_theme_color_override("font_color", Stile.VERDE_SCURO)
 	v.add_child(t)

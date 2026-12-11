@@ -1,29 +1,29 @@
-# IPA di Criniera (Godot 4.7.2 → progetto Xcode → xcodebuild senza firma → firma ad-hoc → release "criniera-ipa").
+# IPA di Canter (Godot 4.7.2 → progetto Xcode → xcodebuild senza firma → firma ad-hoc → release "canter-ipa").
 # Stesso schema collaudato del workflow Godot di CURVE. L'IPA si installa a mano (Sideloadly, AltStore, TrollStore).
-name: Criniera IPA
+name: Canter IPA
 
 on:
   push:
     branches: [main]
     paths:
       - 'godot/**'
-      - '.github/workflows/criniera-ipa.yml'
+      - '.github/workflows/canter-ipa.yml'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: criniera-ipa-${{ github.ref }}
+  group: canter-ipa-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   GODOT_TAG: 4.7.2-stable
   GODOT_TPL: 4.7.2.stable
-  APP_NAME: Criniera
-  IPA_NAME: Criniera.ipa
-  BUNDLE_ID: it.criniera.godot
-  RELEASE_TAG: criniera-ipa
+  APP_NAME: Canter
+  IPA_NAME: Canter.ipa
+  BUNDLE_ID: it.canter.godot
+  RELEASE_TAG: canter-ipa
 
 jobs:
   build:
@@ -136,7 +136,7 @@ jobs:
           cp "${IPA_NAME}" "$FILE"
           gh release delete "$RELEASE_TAG" --yes --cleanup-tag || true
           gh release create "$RELEASE_TAG" "$FILE" \
-            --title "Criniera ${VERS} (IPA)" \
+            --title "Canter ${VERS} (IPA)" \
             --notes "Versione ${VERS}, build dal commit ${GITHUB_SHA}. IPA non firmata: installala con Sideloadly, AltStore o TrollStore." \
             --target "${GITHUB_SHA}" --prerelease
 
@@ -144,6 +144,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: Criniera-log
+          name: Canter-log
           path: build-*.log
           if-no-files-found: ignore
