@@ -260,7 +260,7 @@ jobs:
           fi
           gh release upload "$GUSCIO_TAG" "${APP_NAME}-guscio-${FP}.zip" --clobber
           # tiene solo il guscio attuale
-          gh release view "$GUSCIO_TAG" --json assets -q '.assets[].name' | grep -vx "${APP_NAME}-guscio-${FP}.zip" \
+          gh release view "$GUSCIO_TAG" --json assets -q '.assets[].name' | { grep -vx "${APP_NAME}-guscio-${FP}.zip" || true; } \
             | while IFS= read -r vecchio; do gh release delete-asset "$GUSCIO_TAG" "$vecchio" --yes; done
 
       - uses: actions/upload-artifact@v4
