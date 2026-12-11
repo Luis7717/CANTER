@@ -239,6 +239,10 @@ jobs:
           test -f "$APP/${APP_NAME}.pck" || { echo "::error::manca il .pck"; exit 1; }
           ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
           [ "$ID" = "${BUNDLE_ID}" ] || { echo "::error::bundle id $ID invece di ${BUNDLE_ID}"; exit 1; }
+          # ogni push è una versione nuova: "0.1" dal preset + numero della build (come in ipa-veloce)
+          BASE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" | cut -d. -f1-2)
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${BASE}.${GITHUB_RUN_NUMBER}" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$APP/Info.plist"
           # guscio: l'app compilata senza il pacchetto del gioco (lo rimette il job ipa-veloce)
           rm -rf build/guscio && mkdir -p build/guscio
           cp -R "$APP_SRC" build/guscio/
@@ -343,8 +347,12 @@ jobs:
           info = plistlib.load(open(plist, "rb"))
           if info["CFBundleIdentifier"] != bundle:
               sys.exit(f"::error::bundle id {info['CFBundleIdentifier']} invece di {bundle}")
-          info["CFBundleShortVersionString"] = ios["application/short_version"]
-          info["CFBundleVersion"] = ios["application/version"]
+          # ogni push è una versione nuova: "0.1" dal preset + numero della build (0.1.8, 0.1.9, ...)
+          import os
+          num = os.environ["GITHUB_RUN_NUMBER"]
+          base = ".".join(ios["application/short_version"].split(".")[:2])
+          info["CFBundleShortVersionString"] = f"{base}.{num}"
+          info["CFBundleVersion"] = num
           plistlib.dump(info, open(plist, "wb"), fmt=plistlib.FMT_BINARY)
           print("versione", info["CFBundleShortVersionString"], "build", info["CFBundleVersion"])
           PY
