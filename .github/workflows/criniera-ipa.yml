@@ -1,0 +1,149 @@
+# IPA di Criniera (Godot 4.7.2 → progetto Xcode → xcodebuild senza firma → firma ad-hoc → release "criniera-ipa").
+# Stesso schema collaudato del workflow Godot di CURVE. L'IPA si installa a mano (Sideloadly, AltStore, TrollStore).
+name: Criniera IPA
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'godot/**'
+      - '.github/workflows/criniera-ipa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: criniera-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_TAG: 4.7.2-stable
+  GODOT_TPL: 4.7.2.stable
+  APP_NAME: Criniera
+  IPA_NAME: Criniera.ipa
+  BUNDLE_ID: it.criniera.godot
+  RELEASE_TAG: criniera-ipa
+
+jobs:
+  build:
+    runs-on: macos-26   # macos-15 (Xcode più vecchio) non compila i template di Godot 4.7.2
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Godot e template iOS dalla cache
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: ~/godot-ci
+          key: godot-${{ env.GODOT_TAG }}-macos-ios-v1
+
+      - name: Scarica Godot e i template iOS (solo se non sono in cache)
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/godot-ci
+          cd ~/godot-ci
+          BASE="https://github.com/godotengine/godot/releases/download/${GODOT_TAG}"
+          curl -fsSL --retry 5 --retry-delay 10 -o SHA512-SUMS.txt "$BASE/SHA512-SUMS.txt"
+          for f in "Godot_v${GODOT_TAG}_macos.universal.zip" "Godot_v${GODOT_TAG}_export_templates.tpz"; do
+            curl -fSL --retry 5 --retry-delay 10 -o "$f" "$BASE/$f"
+            grep "  $f\$" SHA512-SUMS.txt | shasum -a 512 -c -
+          done
+          unzip -q "Godot_v${GODOT_TAG}_macos.universal.zip"
+          mkdir -p templates
+          unzip -q -j "Godot_v${GODOT_TAG}_export_templates.tpz" templates/ios.zip templates/version.txt -d templates
+          rm -f ./*.zip ./*.tpz
+
+      - name: Installa Godot e i template
+        run: |
+          set -euo pipefail
+          GODOT="$HOME/godot-ci/Godot.app/Contents/MacOS/Godot"
+          test -x "$GODOT" || { echo "::error::Godot non trovato"; exit 1; }
+          TPL="$HOME/Library/Application Support/Godot/export_templates/${GODOT_TPL}"
+          mkdir -p "$TPL"
+          cp ~/godot-ci/templates/ios.zip ~/godot-ci/templates/version.txt "$TPL/"
+          echo "GODOT=$GODOT" >> "$GITHUB_ENV"
+          xcodebuild -version
+
+      - name: Importa il progetto
+        run: |
+          set -euo pipefail
+          "$GODOT" --headless --path godot --import 2>&1 | tee build-import.log | grep -E "ERROR|WARNING" || true
+          test -d godot/.godot/imported || { echo "::error::importazione non riuscita"; exit 1; }
+
+      - name: Test e prova delle schermate senza schermo
+        run: |
+          set -euo pipefail
+          "$GODOT" --headless --path godot -s res://tests/run_tests.gd 2>&1 | tee build-test.log
+          for s in hub scuderia cura mercato salto salto_gara allevamento collezione passeggiate passeggiata; do
+            "$GODOT" --headless --path godot -- --seme=1 --apri=$s --esci-dopo=2 2>&1 | tee -a build-run.log
+          done
+          if grep -E "SCRIPT ERROR|^ERROR:|Parse Error" build-run.log; then
+            echo "::error::una schermata stampa errori (vedi sopra)"; exit 1
+          fi
+          [ "$(grep -c "PROVA OK" build-run.log)" -ge 10 ] || { echo "::error::una schermata non è partita"; exit 1; }
+
+      - name: Esporta il progetto Xcode
+        run: |
+          set -euo pipefail
+          mkdir -p build/ios
+          "$GODOT" --headless --path godot --export-release "iOS" "../build/ios/${APP_NAME}.ipa" > build-export.log 2>&1 || true
+          if [ ! -d "build/ios/${APP_NAME}.xcodeproj" ] || [ ! -f "build/ios/${APP_NAME}.pck" ]; then
+            echo "::error::Godot non ha creato il progetto Xcode"; tail -n 80 build-export.log; exit 1
+          fi
+
+      - name: Compila con Xcode (senza firma)
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet \
+            -project "build/ios/${APP_NAME}.xcodeproj" -scheme "${APP_NAME}" \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" \
+            build 2>&1 | tee build-xcode.log
+
+      - name: Crea l'IPA (firma ad-hoc)
+        run: |
+          set -euo pipefail
+          APP_SRC="build/dd/Build/Products/Release-iphoneos/${APP_NAME}.app"
+          test -d "$APP_SRC" || { echo "::error::app non trovata"; exit 1; }
+          rm -rf build/Payload && mkdir -p build/Payload
+          cp -R "$APP_SRC" build/Payload/
+          APP="build/Payload/${APP_NAME}.app"
+          test -f "$APP/${APP_NAME}.pck" || { echo "::error::manca il .pck"; exit 1; }
+          ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
+          [ "$ID" = "${BUNDLE_ID}" ] || { echo "::error::bundle id $ID invece di ${BUNDLE_ID}"; exit 1; }
+          while IFS= read -r -d '' f; do
+            codesign --force --sign - --timestamp=none "$f"
+          done < <(find "$APP" -depth \( -name "*.framework" -o -name "*.dylib" \) -print0)
+          codesign --force --sign - --timestamp=none "$APP"
+          codesign --verify --verbose=2 "$APP"
+          (cd build && zip -qry "../${IPA_NAME}" Payload)
+          ls -la "${IPA_NAME}"
+
+      - name: Pubblica come release scaricabile
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERS=$(unzip -p "${IPA_NAME}" 'Payload/*.app/Info.plist' \
+            | python3 -c "import plistlib,sys; print(plistlib.loads(sys.stdin.buffer.read())['CFBundleShortVersionString'])")
+          FILE="${APP_NAME}-${VERS}.ipa"
+          cp "${IPA_NAME}" "$FILE"
+          gh release delete "$RELEASE_TAG" --yes --cleanup-tag || true
+          gh release create "$RELEASE_TAG" "$FILE" \
+            --title "Criniera ${VERS} (IPA)" \
+            --notes "Versione ${VERS}, build dal commit ${GITHUB_SHA}. IPA non firmata: installala con Sideloadly, AltStore o TrollStore." \
+            --target "${GITHUB_SHA}" --prerelease
+
+      - name: Log in caso di errore
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Criniera-log
+          path: build-*.log
+          if-no-files-found: ignore
