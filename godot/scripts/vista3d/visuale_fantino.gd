@@ -26,6 +26,7 @@ var _mani: Array[Node3D] = []
 var _redini: MeshInstance3D
 var _redini_mesh := ImmediateMesh.new()
 var _riposo_occhi := Vector3.ZERO
+var _camera_locale := Transform3D.IDENTITY
 var _pronta := false
 
 
@@ -77,27 +78,33 @@ func _prepara() -> void:
 	_occhi = cavallo3d.punto("Torso2", Cavallo3D.PUNTO_OCCHI, "Occhi")
 	_bocca = cavallo3d.punto("Head", Cavallo3D.PUNTO_BOCCA, "Bocca")
 	_riposo_occhi = to_local(_occhi.global_position)
-	camera.global_transform = _bersaglio()
+	_camera_locale = _bersaglio_locale()
+	camera.global_transform = _a_mondo(_camera_locale)
 	_pronta = true
 
 
-func _bersaglio() -> Transform3D:
-	# posizione: quella "a riposo" più una parte del molleggio del dorso; orientamento: quello del cavallo
+func _bersaglio_locale() -> Transform3D:
+	# Nel sistema di questo nodo (che il modulo muove nel mondo): così la camera non resta indietro quando si corre.
+	# Posizione: quella "a riposo" più una parte del molleggio del dorso (tutto, durante il salto: segue gli occhi in volo).
 	var ora := to_local(_occhi.global_position)
-	var locale := _riposo_occhi.lerp(ora, MOLLEGGIO)
-	var base := global_transform.basis.orthonormalized()
-	base = base.rotated(base.y, -sguardo * 0.45)
-	base = base * Basis(Vector3.RIGHT, deg_to_rad(INCLINAZIONE - inclinazione_extra))
-	return Transform3D(base, global_transform * locale)
+	var quota := 1.0 if cavallo3d.in_salto() else MOLLEGGIO
+	var base := Basis(Vector3.UP, -sguardo * 0.45) * Basis(Vector3.RIGHT, deg_to_rad(INCLINAZIONE - inclinazione_extra))
+	return Transform3D(base, _riposo_occhi.lerp(ora, quota))
+
+
+func _a_mondo(locale: Transform3D) -> Transform3D:
+	var g := global_transform.orthonormalized()
+	return g * locale
 
 
 func _process(delta: float) -> void:
 	if not _pronta:
 		return
-	var b := _bersaglio()
+	var b := _bersaglio_locale()
 	var t := 1.0 - exp(-MORBIDEZZA * delta)
-	camera.global_transform = Transform3D(camera.global_transform.basis.slerp(b.basis, t).orthonormalized(),
-		camera.global_position.lerp(b.origin, t))
+	_camera_locale = Transform3D(_camera_locale.basis.slerp(b.basis, t).orthonormalized(),
+		_camera_locale.origin.lerp(b.origin, t))
+	camera.global_transform = _a_mondo(_camera_locale)
 	_aggiorna_redini()
 
 
@@ -108,14 +115,24 @@ func _crea_mani() -> void:
 		var mano := Node3D.new()
 		mano.position = Vector3(0.10 * lato, -0.36, -0.68)
 		camera.add_child(mano)
+		# pugno chiuso sulle redini: capsula di traverso (le nocche) inclinata in avanti, più il pollice sopra
 		var guanto := MeshInstance3D.new()
-		var sfera := SphereMesh.new()
-		sfera.radius = 0.034
-		sfera.height = 0.06
-		guanto.mesh = sfera
-		guanto.scale = Vector3(1.0, 0.85, 1.25)
+		var pugno := CapsuleMesh.new()
+		pugno.radius = 0.024
+		pugno.height = 0.085
+		guanto.mesh = pugno
+		guanto.rotation = Vector3(deg_to_rad(-25), deg_to_rad(18 * lato), deg_to_rad(90))
+		guanto.scale = Vector3(1.0, 1.0, 1.25)
 		guanto.name = "Guanto"
 		mano.add_child(guanto)
+		var pollice := MeshInstance3D.new()
+		var cp := CapsuleMesh.new()
+		cp.radius = 0.011
+		cp.height = 0.045
+		pollice.mesh = cp
+		pollice.position = Vector3(-0.012 * lato, 0.022, -0.006)
+		pollice.rotation = Vector3(deg_to_rad(-60), 0, deg_to_rad(20 * lato))
+		guanto.add_child(pollice)
 		var manica := MeshInstance3D.new()
 		var cil := CylinderMesh.new()
 		cil.top_radius = 0.034
@@ -132,7 +149,9 @@ func _crea_mani() -> void:
 
 func _colora_mani(f: Dictionary) -> void:
 	for mano in _mani:
-		_colore_a(mano.get_node("Guanto"), Fantino.colore(f, "guanti"), 0.7)
+		var guanto: MeshInstance3D = mano.get_node("Guanto")
+		_colore_a(guanto, Fantino.colore(f, "guanti"), 0.7)
+		_colore_a(guanto.get_child(0), Fantino.colore(f, "guanti"), 0.7)  # pollice
 		_colore_a(mano.get_node("Manica"), Fantino.colore(f, "giacca"), 0.85)
 
 
