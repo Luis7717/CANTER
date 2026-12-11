@@ -56,10 +56,15 @@ jobs:
         id: impronta
         run: |
           set -euo pipefail
+          # le righe con la versione restano fuori: la versione la scrive ipa-veloce nell'Info.plist
+          VER_RE='^(application/(short_version|version|file_version|product_version)|version/(code|name)|config/version)='
           FP=$( {
             echo "$GODOT_TAG $GUSCIO_VER"
-            cat godot/export_presets.cfg godot/icon.svg
-            awk '/^\[/{s=($0=="[application]"||$0=="[display]")} s' godot/project.godot
+            grep -vE "$VER_RE" godot/export_presets.cfg
+            awk '/^\[/{s=($0=="[application]"||$0=="[display]")} s' godot/project.godot | grep -vE "$VER_RE"
+            # file citati dal preset e dall'icona del progetto (icone, immagini della schermata di avvio)
+            { grep -oE 'res://[^"]+' godot/export_presets.cfg; grep -E '^config/icon=' godot/project.godot | grep -oE 'res://[^"]+'; } \
+              | sort -u | while IFS= read -r f; do p="godot/${f#res://}"; [ -f "$p" ] && { echo "$f"; cat "$p"; }; done
             find godot -name '*.gdextension' -print0 | sort -z | xargs -0 -r cat
           } | sha256sum | cut -c1-12)
           echo "impronta=$FP" >> "$GITHUB_OUTPUT"
@@ -317,8 +322,27 @@ jobs:
           APP="build/Payload/${APP_NAME}.app"
           test -d "$APP" || { echo "::error::guscio senza ${APP_NAME}.app"; exit 1; }
           cp "build/${APP_NAME}.pck" "$APP/${APP_NAME}.pck"
-          ID=$(python3 -c "import plistlib,sys; print(plistlib.load(open(sys.argv[1],'rb'))['CFBundleIdentifier'])" "$APP/Info.plist")
-          [ "$ID" = "${BUNDLE_ID}" ] || { echo "::error::bundle id $ID invece di ${BUNDLE_ID}"; exit 1; }
+          # versione dal preset iOS di export_presets.cfg (può essere cambiata dopo che il guscio è stato fatto)
+          python3 - "$APP/Info.plist" godot/export_presets.cfg "${BUNDLE_ID}" <<'PY'
+          import plistlib, re, sys
+          plist, presets, bundle = sys.argv[1:4]
+          sez, dati, ios = None, {}, None
+          for riga in open(presets, encoding="utf-8"):
+              riga = riga.strip()
+              m = re.match(r"^\[(preset\.\d+)(\.options)?\]$", riga)
+              if m:
+                  sez = m.group(1); dati.setdefault(sez, {}); continue
+              if sez and "=" in riga:
+                  k, v = riga.split("=", 1); dati[sez][k] = v.strip('"')
+          ios = next(v for v in dati.values() if v.get("platform") == "iOS")
+          info = plistlib.load(open(plist, "rb"))
+          if info["CFBundleIdentifier"] != bundle:
+              sys.exit(f"::error::bundle id {info['CFBundleIdentifier']} invece di {bundle}")
+          info["CFBundleShortVersionString"] = ios["application/short_version"]
+          info["CFBundleVersion"] = ios["application/version"]
+          plistlib.dump(info, open(plist, "wb"), fmt=plistlib.FMT_BINARY)
+          print("versione", info["CFBundleShortVersionString"], "build", info["CFBundleVersion"])
+          PY
 
       - name: Firma ad-hoc e crea l'IPA
         run: |
