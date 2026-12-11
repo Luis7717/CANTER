@@ -17,6 +17,7 @@ const SCHERMATE := {
 	"collezione": "res://scripts/allevamento/collezione.gd",
 	"passeggiate": "res://scripts/passeggiate/passeggiate_menu.gd",
 	"passeggiata": "res://scripts/passeggiate/passeggiata.gd",  ## arg {id, sentiero}
+	"fantino": "res://scripts/fantino/crea_fantino.gd",     ## arg {primo: bool}: creazione/modifica del fantino
 }
 
 var schermata: Control
@@ -31,13 +32,18 @@ func _ready() -> void:
 		Gioco.salvataggio_attivo = false
 		Gioco.nuova_partita(int(_arg_prova.seme))
 	Gioco.apri_schermata.connect(_apri)
-	_apri(String(_arg_prova.get("apri", "hub")), {})
+	_apri(String(_arg_prova.get("apri", _prima_schermata())), {"primo": not bool(Gioco.s.get("fantino_creato", false))})
 	if _arg_prova.has("esci-dopo"):
 		get_tree().create_timer(float(_arg_prova["esci-dopo"])).timeout.connect(func():
 			print("PROVA OK: schermata ", _nome_attuale)
 			get_tree().quit())
 	if _arg_prova.has("foto"):
 		get_tree().create_timer(float(_arg_prova.get("dopo", 1.5))).timeout.connect(_foto)
+
+
+func _prima_schermata() -> String:
+	# alla prima partita si crea il fantino, poi si va alla scuderia
+	return "hub" if bool(Gioco.s.get("fantino_creato", false)) else "fantino"
 
 
 func _apri(nome: String, arg: Dictionary) -> void:

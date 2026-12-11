@@ -146,3 +146,79 @@ aria): la vista anima solo il corpo. Aggiunte permesse (non rompere quelle sopra
   4. foto vera: `$G --path godot --resolution 390x844 -- --seme=1 --apri=<schermata> --foto=<percorso assoluto>.png --dopo=2`
      e **guardala** (Read dell'immagine): niente testo tagliato, niente fuori schermo, leggibile.
 - Non dire mai "provato su iPhone": si prova su PC a 390×844; l'iPhone lo prova l'utente con l'IPA.
+
+---
+
+# FASE 2 — CANTER IN 3D (richiesta dell'utente: "Rendilo 3d. Quando faccio passeggiate o gare la visuale deve essere
+# quella in prima persona dagli occhi del fantino. Metti la creazione del fantino. Gioco con meccaniche carine.")
+
+Decisioni dell'utente: stile **low-poly smussato** (modello CC0 di Quaternius con le pieghe smussate, già fatto), 3D per
+**gare, passeggiate e scuderia**; menu, mercato, allevamento e collezione restano 2D. Creazione del fantino **completa**.
+Le **regole di gioco non cambiano** (logica pura dei moduli + test): cambia ciò che si vede e come si gioca col dito.
+
+## Fondamenta 3D (nucleo, del capoprogetto: usale, NON modificarle — richieste nel messaggio finale)
+```
+assets/cavallo/cavallo.glb             modello CC0 (Quaternius, Animated Animal Pack): ossa + animazioni
+scripts/vista3d/mesh_cavallo.gd        class MeshCavallo: mesh smussata + posizione a riposo (CUSTOM0) per lo shader
+shaders/mantello.gdshader              colore e motivi della genetica sul corpo (calze, lista, riga mulina, pezzature, fango)
+scripts/vista3d/cavallo_3d.gd          class Cavallo3D (API sotto)
+scripts/vista3d/visuale_fantino.gd     class VisualeFantino: cavallo + camera agli occhi del fantino + mani + redini
+scripts/core/fantino.gd                class Fantino: dati del fantino (Gioco.s.fantino) e tavolozze
+tools/foto_3d.gd                       foto di prova: -- --modo=mantelli|sella|prima_persona --andatura=… --out=…png
+```
+**Cavallo3D** (guarda verso −Z, zoccoli a y=0, orecchie a 2,3 m): `imposta(cavallo, oggi=-1)`,
+`andatura("fermo"|"passo"|"trotto"|"galoppo"|"mangia"|"testa_bassa")`, `salta()` + segnale `salto_finito` (durata
+`DURATA_SALTO` 1,2 s), `in_salto()`, `velocita_suolo()` (m/s per far scorrere il mondo), `sporco` 0..1,
+`sella(visibile, colore_sottosella)`, `attacco(osso)` (BoneAttachment3D), `punto(osso, punto_modello, nome)` (Marker3D che
+segue l'osso), `mantello` (dizionario di Genetica.mantello). Ossa utili: Torso2 (sella), Head (testa), Neck1..3, Tail1..7.
+**VisualeFantino**: `imposta(cavallo, fantino)`, `andatura()`, `salta()`, `velocita_suolo()`, `camera`, `sguardo` −1..1
+(curve), `inclinazione_extra` (gradi verso il basso). **Chi la usa muove il nodo nel mondo** (avanti = −Z locale).
+**Fantino**: `Gioco.s.fantino = {nome, corpo "donna"|"uomo", viso, pelle, capelli, colore_capelli, casco, giacca,
+pantaloni, stivali, guanti, sottosella}` (interi = indici nelle tavolozze), `Gioco.s.fantino_creato` bool.
+`Fantino.valido(f)`, `Fantino.colore(f, campo)`, `Fantino.nome_colore(f, campo)`. Alla prima partita l'app apre la
+schermata `fantino` (arg `{primo: true}`); poi l'hub.
+
+### Schermate 3D: come si fanno
+Restano `extends Control` costruite da codice. Il 3D sta in `SubViewportContainer` (stretch, a tutto schermo) →
+`SubViewport` (`own_world_3d = true`, MSAA 2x) → la scena 3D; il HUD è fatto di Control sopra (Stile). Un
+`WorldEnvironment` con cielo (`ProceduralSkyMaterial` o colori), luce del sole con ombre **solo vicino** (distanza ombre
+≤ 40 m), nebbia leggera per la profondità. **Prestazioni iPhone** (renderer Mobile): ≤ 60k triangoli in vista, niente
+luci dinamiche oltre il sole, MultiMesh per erba/alberi/pubblico ripetuti, niente post-processing pesante.
+Le prove headless (`--esci-dopo`) devono continuare a dare "PROVA OK"; le foto (`--foto`) si fanno senza `--headless`.
+
+## Moduli della fase 2 (ognuno nel suo ramo/cartella)
+### A. Fantino — `scripts/fantino/` (+ `scripts/vista3d/fantino_3d.gd`)
+Schermata `fantino` (crea_fantino.gd): il fantino 3D intero al centro che gira lentamente (trascina col dito per
+ruotarlo), sotto le schede **Corpo** (donna/uomo, viso, pelle), **Capelli** (taglio e colore), **Abbigliamento** (casco,
+giacca, pantaloni, stivali, guanti) e **Scuderia** (colore del sottosella, nome del fantino con tastiera). Tasti colore
+tondi (≥44). "Conferma" salva `Gioco.s.fantino` (via `Fantino.valido`), mette `fantino_creato = true` e va all'hub; con
+`primo` falso c'è anche "‹". **Fantino3D** (class Fantino3D): figura low-poly smussata costruita in codice (o modello CC0
+citato in CREDITI) con i colori di `Fantino.colore`, posa in piedi e posa **in sella** (`in_sella(true)` per metterlo su
+un Cavallo3D all'attacco Torso2). Dall'hub si riapre la schermata (tasto/avatar del fantino) per cambiarlo.
+
+### B. Salto in prima persona — `scripts/salto/` (le regole e i test esistenti restano)
+`salto_gara` diventa 3D: campo in sabbia, ostacoli 3D (verticale, oxer, triplice, muro, riviera con barriere colorate e
+cartelli numerati), tribune col pubblico (MultiMesh), siepi. **Visuale dagli occhi del fantino** (VisualeFantino): il
+cavallo galoppa sul percorso (anche con **curve**: il percorso ha svolte tra gli ostacoli, il giocatore **trascina il
+dito a sinistra/destra** per tenere la linea verso il prossimo ostacolo; fuori linea = rifiuto/più tempo). Meccanica
+carina: **conta delle falcate** — davanti all'ostacolo compaiono tre battiti "3… 2… 1…" al ritmo del galoppo e si tocca
+sull'ultimo per staccare (stessa finestra di `SaltoRegole`, ora espressa in falcate); stacco buono = volo pulito con la
+camera che si inclina, troppo presto/tardi = barriera che cade (fisica semplice o animazione) e penalità come oggi.
+Barrage, tempo, rivali e premi restano. Anche `salto_menu` può mostrare il campo 3D dietro (facoltativo).
+
+### C. Passeggiate in prima persona — `scripts/passeggiate/` (regole e test esistenti restano)
+`passeggiata` diventa 3D: i 4 sentieri (bosco, spiaggia, montagna, …) come percorsi 3D con alberi/rocce/onde in MultiMesh,
+ora del giorno (cielo e luce), bivi, oggetti da raccogliere (mele, carote, ferri, fiori) **toccandoli** quando passano
+vicino, panorami da fotografare (tasto foto quando il punto panoramico è in vista), il cavallo selvatico raro da
+**avvicinare piano** (al passo, senza movimenti bruschi). Visuale dagli occhi del fantino; **trascina per guardarti
+intorno/sterzare** sul sentiero; tasti Passo/Trotto/Galoppo. Meccanica carina: **accarezza il collo** (scorri sul collo
+del cavallo in basso) quando si spaventa (rumore, animale che sbuca): se lo calmi in tempo niente inciampo e +legame.
+
+### D. Scuderia 3D e cavallo — `scripts/scuderia/` (cura) + rifiniture in `scripts/vista3d/` (solo file nuovi)
+`cura` diventa 3D: box della scuderia (legno, paglia, luce calda dalla finestra), il cavallo vero al centro; **ruota
+intorno al cavallo trascinando**, pizzica per zoomare. Spazzola = strofina sulle macchie di fango (shader `sporco` +
+macchie che spariscono dove passi), zoccoli = tocca lo zoccolo (il cavallo alza la gamba), cibo/acqua nella mangiatoia e
+nel secchio (il cavallo va a mangiare: andatura "mangia"), coccole = tocca il muso. Il fantino (Fantino3D, se il modulo A
+non è ancora unito usa un segnaposto) è in piedi accanto. Rifiniture del cavallo in file nuovi di `scripts/vista3d/`
+(es. `criniera_3d.gd`: **criniera e coda a ciocche** che ondeggiano, al posto del blocco del modello; `sella_3d.gd` più
+bella; `briglia_3d.gd`) che Cavallo3D userà: scrivi nel messaggio finale le 2-3 righe da aggiungere a Cavallo3D.

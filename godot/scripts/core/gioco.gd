@@ -27,6 +27,8 @@ func _predefinito() -> Dictionary:
 		"scoperte": {"mantelli": {}, "motivi": {}, "razze": {}},
 		"record": {},
 		"noleggio_stalloni": [],
+		"fantino": Fantino.predefinito(),
+		"fantino_creato": false,  # false finché il giocatore non ha fatto la creazione del fantino
 	}
 
 
@@ -58,6 +60,7 @@ func carica() -> void:
 	for k in base.scorte:
 		if not s.scorte.has(k):
 			s.scorte[k] = base.scorte[k]
+	s.fantino = Fantino.valido(s.get("fantino"))
 
 
 func salva() -> void:
