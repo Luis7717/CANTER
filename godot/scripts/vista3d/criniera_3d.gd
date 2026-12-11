@@ -48,7 +48,7 @@ func _ready() -> void:
 	var mi := FormaCavallo.mesh(_c3)
 	var sk := FormaCavallo.scheletro(_c3)
 	_scheletro = sk
-	_nascondi_blocco(mi)
+	# il blocco dei crini del modello resta sotto le ciocche: da sopra (in sella) la cresta del collo è sempre piena
 	if _mesh_cache == null:
 		_mesh_cache = _costruisci(_c3)
 	_mi = MeshInstance3D.new()
@@ -71,17 +71,6 @@ func _ancora(osso: String, dove: Vector3) -> Node3D:
 	FormaCavallo.riposo(_c3, osso).add_child(n)
 	n.position = dove
 	return n
-
-
-func _nascondi_blocco(mi: MeshInstance3D) -> void:
-	var idx := MeshCavallo.parti().find("crini")
-	if idx < 0:
-		return
-	var sh := Shader.new()
-	sh.code = "shader_type spatial;\nrender_mode unshaded;\nvoid vertex() { POSITION = vec4(2.0, 2.0, 2.0, 1.0); }\n"
-	var m := ShaderMaterial.new()
-	m.shader = sh
-	mi.set_surface_override_material(idx, m)
 
 
 func _colora() -> void:

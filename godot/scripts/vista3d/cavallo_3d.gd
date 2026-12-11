@@ -58,7 +58,7 @@ func _ready() -> void:
 	if not cavallo.is_empty():
 		_applica_mantello()
 	andatura(andatura_attuale)
-	add_child(Criniera3D.new())  # criniera e coda a ciocche (nasconde il blocco del modello, segue il mantello)
+	add_child(Criniera3D.new())  # criniera e coda a ciocche (sopra il blocco del modello, segue il mantello)
 
 
 func imposta(c: Dictionary, oggi: int = -1) -> void:

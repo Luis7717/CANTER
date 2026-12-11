@@ -17,7 +17,7 @@ func _materiale_ciocche(c3: Node3D) -> ShaderMaterial:
 	return mi.material_override
 
 
-func test_criniera_sostituisce_il_blocco_dei_crini() -> void:
+func test_criniera_a_ciocche_sopra_il_blocco_dei_crini() -> void:
 	var c3 := _cavallo3d()
 	# la criniera la mette già Cavallo3D in _ready; un frame per prendere i colori del mantello
 	(c3.get_children().filter(func(n): return n is Criniera3D)[0] as Node)._process(0.016)
@@ -28,7 +28,7 @@ func test_criniera_sostituisce_il_blocco_dei_crini() -> void:
 	vero(ciocche.mesh.get_faces().size() / 3 < 12000, "ciocche leggere (%d triangoli)" % (ciocche.mesh.get_faces().size() / 3))
 	var corpo := FormaCavallo.mesh(c3)
 	var vecchio := corpo.get_surface_override_material(MeshCavallo.parti().find("crini"))
-	vero(vecchio is ShaderMaterial, "il blocco piatto è nascosto")
+	vero(not (vecchio is ShaderMaterial), "il blocco dei crini resta sotto le ciocche (da sopra non si vede attraverso)")
 	uguali(_materiale_ciocche(c3).get_shader_parameter("colore"), c3.mantello.crini, "colore dei crini dal mantello")
 	c3.free()
 
