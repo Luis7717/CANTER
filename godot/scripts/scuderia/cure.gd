@@ -21,7 +21,8 @@ const EFFETTI := {
 }
 
 ## Quante volte al giorno si può fare un'azione (assente = senza limite).
-const MASSIMO_GIORNO := {"carote": 4, "mele": 3, "zollette": 3, "zoccoli": 1, "coccole": 1, "allenamento": 1}
+## Avena al massimo 2 al giorno: è l'unica cura che dà energia, senza limite si comprava energia per le gare.
+const MASSIMO_GIORNO := {"carote": 4, "mele": 3, "zollette": 3, "zoccoli": 1, "coccole": 1, "allenamento": 1, "avena": 2}
 ## Zollette oltre questa soglia: troppo zucchero, l'umore cala invece di salire.
 const ZOLLETTE_BUONE := 2
 const TROPPO_ZUCCHERO := -10

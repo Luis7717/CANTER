@@ -190,7 +190,13 @@ func _tocco_palco(e: InputEvent) -> void:
 		return
 	_vista.reazione("felice")
 	var id := _id_preferito
-	get_tree().create_timer(RITARDO_CURA).timeout.connect(Gioco.apri.bind("cura", {"id": id}))
+	get_tree().create_timer(RITARDO_CURA).timeout.connect(_apri_cura.bind(id))
+
+
+func _apri_cura(id: int) -> void:
+	# se nel frattempo si è aperta un'altra schermata, l'hub non c'è più: niente cura
+	if is_inside_tree() and not is_queued_for_deletion():
+		Gioco.apri("cura", {"id": id})
 
 
 func _fine_giornata() -> void:

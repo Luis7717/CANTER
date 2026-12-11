@@ -334,7 +334,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _tocco() -> void:
-	if _fase != "corsa" or _i >= _perc.elementi.size():
+	# senza cavallo (arg vuoto o id inesistente) il percorso non c'è
+	if _cav.is_empty() or not _perc.has("elementi") or _fase != "corsa" or _i >= _perc.elementi.size():
 		return
 	if _errore(_perc.elementi[_i]) < -SaltoRegole.ZONA_APPROCCIO:
 		return   # nessun ostacolo in avvicinamento: il tocco non conta
