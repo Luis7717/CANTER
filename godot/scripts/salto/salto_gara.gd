@@ -1,42 +1,49 @@
 extends Control
-## Gara di salto ostacoli vista di lato. arg {id: cavallo, gara: id categoria o "allenamento"}.
-## Senza arg: primo cavallo adatto, categoria Ludica. Il cavallo galoppa da solo; il tocco è lo stacco.
-## Argomenti di prova (dopo --): --bot (stacca da solo nel punto ideale), --errore=M (il bot stacca M metri dopo
-## il punto ideale; negativo = presto), --veloce=N (accelera), --gara=ID (categoria).
+## Gara di salto ostacoli in 3D, dagli occhi del fantino (VisualeFantino). arg {id: cavallo, gara: id categoria o
+## "allenamento"}. Senza arg: primo cavallo adatto, categoria Ludica.
+## Il cavallo galoppa da solo lungo la linea del percorso (con curve tra gli ostacoli): trascina il dito a sinistra o a
+## destra per tenerla; davanti a ogni ostacolo la conta delle falcate "3… 2… 1…" e un tocco sull'"1" per staccare.
+## Le regole (stacco, penalità, tempo, rifiuti, rivali, barrage, premi) sono quelle di SaltoRegole e SaltoRivali.
+## Argomenti di prova (dopo --): --bot (tiene la linea e stacca da solo nel punto ideale), --errore=M (il bot stacca M
+## metri dopo il punto ideale; negativo = presto), --veloce=N (accelera), --gara=ID (categoria).
 
 var arg: Dictionary = {}
 
-const PX_M := SaltoOstacoloVista.PX_M
-const CM_PX := SaltoOstacoloVista.CM_PX
-const X_CAVALLO := 0.28          ## posizione del cavallo sullo schermo (frazione della larghezza)
-const Y_TERRA := 0.67            ## linea del galoppo (frazione dell'altezza)
-const SCALA_CAVALLO := 0.55
 const AVVIO_M := -8.0            ## si parte al galoppo prima della linea di partenza
-const HUD_ALTO := 108.0          ## i tocchi qui sopra non sono stacchi
-const ALZO_PX := 18.0            ## margine sopra la barriera al culmine della parabola
-const ALZO_ABBATTUTO_PX := 2.0
-const ALZO_RIVIERA_PX := 30.0
+const PASSO_MAX := 1.0 / 60.0    ## la simulazione va a passi corti anche con --veloce
+const ALZO_BASE := 0.15          ## metri di cui si alza il cavallo (la camera) in volo: base + quota dell'altezza
+const ALZO_ALTEZZA := 0.6
+const ALZO_ABBATTUTO := 0.85
+const ALZO_RIVIERA := 0.45
+const INCLINAZIONE_SALTO := 12.0 ## gradi: in su allo stacco, in giù verso l'atterraggio
 const DECELERAZIONE := 9.0       ## m/s² quando il cavallo si rifiuta
-const ARRESTO_DAVANTI_M := 1.5   ## dove si ferma l'origine del cavallo davanti al primo piano
+const ARRESTO_DAVANTI_M := 2.8   ## dove si ferma il cavallo davanti al primo piano (la testa resta fuori)
 const PAUSA_RIFIUTO := 0.8
+const DURATA_GIRO := 1.1         ## secondi per girarsi dopo un rifiuto
 const INDIETRO_M := 9.0          ## dopo un rifiuto torna indietro di tanto per riprendere lo slancio
 const VEL_INDIETRO := 2.6
 const DURATA_RALLENTAMENTO := 1.0
 const PERDITA := {"perfetto": 0.0, "buono": 0.3, "abbattuto": 0.5, "acqua": 0.5}
 const MOLT_BARRAGE := 1.04
 const PAUSA_BOT := 1.5
-const Z_HUD := 5                 ## indicatori sopra il campo (ritti vicini e cavallo usano z 1-3)
-const COLORE_ESITO := {"perfetto": Color(0.20, 0.55, 0.30), "buono": Color(0.55, 0.70, 0.35),
-	"abbattuto": Color(0.75, 0.20, 0.15), "acqua": Color(0.20, 0.45, 0.80), "rifiuto": Color(0.90, 0.55, 0.15)}
+const RADDRIZZA_LARGO := 0.7     ## secondi per rimettersi in linea dopo un "largo"
+const STERZO_TASTI := 1.2        ## rad/s con le frecce (prove su PC)
+const SGUARDO_AVANTI := 10.0     ## metri: lo sguardo va dove gira la linea più avanti
+const SGUARDO_K := 0.45
+const SGUARDO_MAX := 0.45        ## VisualeFantino gira di 0,45 rad a sguardo 1: qui al massimo una decina di gradi
+const FRENATA_ARRIVO := 1.4      ## m/s² dopo il traguardo
+const VEL_DOPO_ARRIVO := 3.4
 
 var _cav: Dictionary = {}
 var _cat: Dictionary = {}
 var _perc: Dictionary = {}
 var _perc_base: Dictionary = {}
+var _tr: Dictionary = {}
 var _fin: Dictionary = {}
 var _cap := 0.0
 var _v_base := 5.0
 var _zona := true
+var _tag := ""
 var _rng: RandomNumberGenerator
 var _rng_rivali: RandomNumberGenerator
 var _partecipanti: Array = []
@@ -44,14 +51,23 @@ var _io: Dictionary = {}
 var _barrage := false
 
 var _fase := "corsa"             ## corsa | salto | rifiuto | fine
-var _x := AVVIO_M                ## metri, origine del cavallo (0 = linea di partenza)
-var _alto := 0.0                 ## pixel sopra terra
+var _s := AVVIO_M                ## metri lungo la linea (0 = partenza): le x del percorso
+var _lin := SaltoLinea.nuovo()   ## scarto e direzione rispetto alla linea
+var _alto := 0.0                 ## metri sopra terra (volo)
+var _giro_y := 0.0               ## rotazione in più (dopo un rifiuto il cavallo si gira)
+var _incl := 0.0
+var _sguardo := 0.0
+var _sterzo := 0.0               ## radianti dal dito, da usare al prossimo passo
 var _v_rifiuto := 0.0
+var _v_fine := 0.0
 var _sub_rifiuto := ""
 var _pausa := 0.0
-var _x_ripresa := 0.0
+var _s_ripresa := 0.0
 var _salto: Dictionary = {}
 var _i := 0                      ## prossimo elemento da saltare
+var _controllato := -1           ## ultimo elemento di cui si è guardata la linea all'approccio
+var _raddrizza := 0.0
+var _falcata_fase := 0.0
 var _tempo := 0.0
 var _in_tempo := false
 var _pen := 0
@@ -64,22 +80,16 @@ var _bot := false
 var _bot_errore := 0.0           ## prova: errore di stacco voluto (metri, negativo = presto)
 var _veloce := 1.0
 
-var _campo: SaltoCampo
-var _mondo: Node2D
-var _ombra: Node2D
-var _vista: CavalloVista
+var _occhi: Node3D               ## il punto degli occhi del fantino (lo crea VisualeFantino)
+var _occhi_riposo := Vector3.ZERO
+var _peso_salto := 0.0
+var _campo: SaltoCampo3D
+var _visuale: VisualeFantino
 var _ostacoli: Array = []
-var _lbl_cat: Label
-var _lbl_tempo: Label
-var _lbl_pen: Label
-var _lbl_rif: Label
-var _messaggio: Label
-var _sotto_msg: Label
-var _lbl_prossimo: Label
-var _lbl_aiuto: Label
-var _progresso: Control
-var _freccia: Node2D
-var _tween_msg: Tween
+var _hud: SaltoHud
+var _regia: SaltoRegia
+var _vp: SubViewport
+var _suono: SaltoSuono
 
 
 func _ready() -> void:
@@ -93,19 +103,24 @@ func _ready() -> void:
 	_v_base = SaltoRegole.velocita(_cav)
 	var st: Dictionary = Gioco.s.get_or_add("salto", SaltoRegole.stato_predefinito())
 	_zona = SaltoRegole.zona_visibile(_cat, bool(st.get("aiuto_zona", true)))
-	var tag := "salto|%s|%d|%d" % [_cat.id, int(_cav.id), int(_cav.get("gare", 0))]
-	_perc_base = SaltoPercorso.genera(_cat, Gioco.rng(tag + "|percorso"))
-	_rng = Gioco.rng(tag + "|stacchi")
-	_rng_rivali = Gioco.rng(tag + "|rivali")
+	_tag = "salto|%s|%d|%d" % [_cat.id, int(_cav.id), int(_cav.get("gare", 0))]
+	_perc_base = SaltoPercorso.genera(_cat, Gioco.rng(_tag + "|percorso"))
+	_rng = Gioco.rng(_tag + "|stacchi")
+	_rng_rivali = Gioco.rng(_tag + "|rivali")
 	_io = {"nome": "%s su %s" % ["Tu", String(_cav.nome)], "giocatore": true, "giro": {}, "barrage": {}}
 	if not _allenamento():
 		_partecipanti = SaltoRivali.genera(_cat, _rng_rivali)
 		SaltoRivali.simula_tutti(_partecipanti, _perc_base, _rng_rivali)
 	_partecipanti.append(_io)
 	_costruisci_scena()
-	_costruisci_hud()
+	_hud = SaltoHud.new()
+	add_child(_hud)
+	_hud.costruisci(func(): Gioco.apri("salto"), _veloce)
+	_regia = SaltoRegia.new()
+	add_child(_regia)
+	_regia.prepara(_vp.find_world_3d(), _veloce)
 	_prepara_giro(_perc_base)
-	_mostra("Tocca per staccare", Stile.CARTA, "quando il cavallo entra nella zona chiara" if _zona else "a occhio: la zona di battuta qui non c'è")
+	_hud.mostra("Tieni la linea", Stile.CARTA, "trascina il dito per sterzare, tocca sull'1 della conta per staccare")
 
 
 func _leggi_arg() -> void:
@@ -138,134 +153,39 @@ func _allenamento() -> bool:
 # ---------------------------------------------------------------- costruzione
 
 func _costruisci_scena() -> void:
-	_campo = SaltoCampo.new()
-	add_child(_campo)
-	_mondo = Node2D.new()
-	add_child(_mondo)
-	_ombra = Node2D.new()
-	_ombra.z_index = 1
-	_ombra.draw.connect(_disegna_ombra)
-	_mondo.add_child(_ombra)
-	_vista = CavalloVista.new()
-	_vista.z_index = 2
-	_vista.scale = Vector2(SCALA_CAVALLO, SCALA_CAVALLO)
-	_vista.imposta(_cav, Gioco.oggi())
-	_vista.imposta_andatura("galoppo")
-	_mondo.add_child(_vista)
-
-
-func _costruisci_hud() -> void:
-	var barra := ColorRect.new()
-	barra.color = Color(Stile.CARTA, 0.92)
-	barra.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	barra.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	barra.custom_minimum_size = Vector2(0, HUD_ALTO)
-	barra.z_index = Z_HUD
-	add_child(barra)
-	var h := HBoxContainer.new()
-	h.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	h.offset_left = 12
-	h.offset_right = -14
-	h.offset_top = 46
-	h.add_theme_constant_override("separation", 12)
-	h.z_index = Z_HUD
-	add_child(h)
-	var indietro := SaltoUI.tasto_indietro(func(): Gioco.apri("salto"))
-	indietro.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	h.add_child(indietro)
-	var sx := VBoxContainer.new()
-	sx.add_theme_constant_override("separation", -2)
-	sx.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h.add_child(sx)
-	_lbl_cat = Stile.etichetta("", Stile.DIM_PICCOLO, Stile.CUOIO)
-	sx.add_child(_lbl_cat)
-	_lbl_tempo = Stile.etichetta("", 22)
-	sx.add_child(_lbl_tempo)
-	var dx := VBoxContainer.new()
-	dx.add_theme_constant_override("separation", -2)
-	dx.custom_minimum_size = Vector2(96, 0)
-	h.add_child(dx)
-	_lbl_rif = Stile.etichetta("", Stile.DIM_PICCOLO, Stile.CUOIO)
-	_lbl_rif.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	dx.add_child(_lbl_rif)
-	_lbl_pen = Stile.etichetta("", 22, Stile.ROSSO)
-	_lbl_pen.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	dx.add_child(_lbl_pen)
-	for l in [_lbl_cat, _lbl_tempo, _lbl_rif, _lbl_pen]:
-		l.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_lbl_cat.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_lbl_cat.clip_text = true
-	_costruisci_messaggi()
-	_costruisci_basso()
-	_freccia = Node2D.new()
-	_freccia.z_index = Z_HUD
-	_freccia.draw.connect(_disegna_freccia)
-	add_child(_freccia)
-
-
-func _costruisci_messaggi() -> void:
-	_messaggio = Stile.etichetta("", 36, Stile.CARTA)
-	_messaggio.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_messaggio.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_messaggio.add_theme_constant_override("outline_size", 10)
-	_messaggio.add_theme_color_override("font_outline_color", Color(0.15, 0.11, 0.08, 0.85))
-	_messaggio.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_messaggio.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_messaggio.z_index = Z_HUD
-	add_child(_messaggio)
-	_sotto_msg = Stile.etichetta("", 17, Stile.CARTA)
-	_sotto_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_sotto_msg.add_theme_constant_override("outline_size", 6)
-	_sotto_msg.add_theme_color_override("font_outline_color", Color(0.15, 0.11, 0.08, 0.85))
-	_sotto_msg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_sotto_msg.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_sotto_msg.z_index = Z_HUD
-	add_child(_sotto_msg)
-
-
-func _costruisci_basso() -> void:
-	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", SaltoUI.riquadro(Color(Stile.CARTA, 0.88)))
-	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	p.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	p.offset_left = 12
-	p.offset_right = -12
-	p.offset_bottom = -26
-	p.offset_top = -132
-	p.z_index = Z_HUD
-	add_child(p)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 6)
-	p.add_child(v)
-	_progresso = Control.new()
-	_progresso.custom_minimum_size = Vector2(0, 26)
-	_progresso.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_progresso.draw.connect(_disegna_progresso)
-	v.add_child(_progresso)
-	_lbl_prossimo = Stile.etichetta("", Stile.DIM_TESTO)
-	v.add_child(_lbl_prossimo)
-	_lbl_aiuto = Stile.etichetta("", Stile.DIM_PICCOLO, Stile.CUOIO)
-	v.add_child(_lbl_aiuto)
+	var contenitore := SubViewportContainer.new()
+	contenitore.stretch = true
+	contenitore.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	contenitore.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(contenitore)
+	_vp = SubViewport.new()
+	_vp.own_world_3d = true
+	_vp.msaa_3d = Viewport.MSAA_2X
+	_vp.handle_input_locally = false
+	contenitore.add_child(_vp)
+	_campo = SaltoCampo3D.new()
+	_vp.add_child(_campo)
+	_visuale = VisualeFantino.new()
+	_vp.add_child(_visuale)
+	_visuale.imposta(_cav, Gioco.s.get("fantino", {}))
+	_suono = SaltoSuono.new()
+	add_child(_suono)
 
 
 func _prepara_giro(perc: Dictionary) -> void:
 	_perc = perc
-	for o in _ostacoli:
-		o.queue_free()
-	_ostacoli.clear()
-	for el in perc.elementi:
-		var o := SaltoOstacoloVista.new()
-		o.position = Vector2(float(el.x) * PX_M, 0)
-		o.imposta(el, _zona, _fin)
-		_mondo.add_child(o)
-		_ostacoli.append(o)
-	_campo.linee = [{"x": 0.0, "testo": "PARTENZA"}, {"x": float(perc.arrivo) * PX_M, "testo": "ARRIVO"}]
+	_tr = SaltoTracciato.costruisci(perc, Gioco.rng(_tag + ("|linea_barrage" if _barrage else "|linea")))
+	_ostacoli = _campo.costruisci(_tr, perc, _zona, _fin)
 	_esiti = []
 	_esiti.resize(perc.elementi.size())
 	_esiti.fill("")
-	_x = AVVIO_M
+	_s = AVVIO_M
+	_lin = SaltoLinea.nuovo()
 	_alto = 0.0
+	_giro_y = 0.0
 	_i = 0
+	_controllato = -1
+	_raddrizza = 0.0
 	_tempo = 0.0
 	_in_tempo = false
 	_pen = 0
@@ -273,10 +193,8 @@ func _prepara_giro(perc: Dictionary) -> void:
 	_elim = false
 	_rallenta = 0.0
 	_fase = "corsa"
-	_vista.guarda_sinistra = false
-	_vista.imposta_andatura("galoppo")
-	var fase := "Barrage" if _barrage else ("%d cm" % int(_cat.altezza) if _allenamento() else "Percorso base")
-	_lbl_cat.text = "%s · %s" % [_cat.breve, fase]
+	_visuale.andatura("galoppo")
+	_aggiorna_scena(1.0)
 	_aggiorna_hud()
 
 
@@ -285,7 +203,16 @@ func _prepara_giro(perc: Dictionary) -> void:
 func _process(delta: float) -> void:
 	if _cav.is_empty():
 		return
-	var dt := delta * _veloce
+	var resto := delta * _veloce
+	while resto > 0.0:
+		var dt := minf(resto, PASSO_MAX)
+		_passo(dt)
+		resto -= dt
+	_aggiorna_scena(delta)
+	_aggiorna_hud()
+
+
+func _passo(dt: float) -> void:
 	if _in_tempo and _fase != "fine":
 		_tempo += dt
 	match _fase:
@@ -295,8 +222,8 @@ func _process(delta: float) -> void:
 			_vola(dt)
 		"rifiuto":
 			_rifiuta(dt)
-	_aggiorna_scena(delta)
-	_aggiorna_hud()
+		"fine":
+			_dopo_arrivo(dt)
 
 
 func _velocita() -> float:
@@ -308,37 +235,98 @@ func _velocita() -> float:
 
 func _errore(el: Dictionary) -> float:
 	## Metri rispetto al punto di battuta ideale: negativo = presto, positivo = tardi.
-	return _x - (float(el.x) - float(el.ideale))
+	return _s - (float(el.x) - float(el.ideale))
 
 
 func _corri(dt: float) -> void:
 	_rallenta = maxf(0.0, _rallenta - dt)
-	_x += _velocita() * dt
-	if not _in_tempo and _x >= 0.0 and _tempo == 0.0:
+	var v := _velocita()
+	var err_prima := _errore(_perc.elementi[_i]) if _i < _perc.elementi.size() else 0.0
+	_avanza_in_linea(v, dt)
+	if not _in_tempo and _s >= 0.0 and _tempo == 0.0:
 		_in_tempo = true
-	if _i < _perc.elementi.size():
-		var el: Dictionary = _perc.elementi[_i]
-		var err := _errore(el)
-		if _bot and err >= _bot_errore:
-			_stacca()
-		elif SaltoRegole.esito_mancato(err, el, _fin):
-			_inizia_rifiuto("sotto")
-	elif _x >= float(_perc.arrivo):
-		_fine_giro()
+	if _i >= _perc.elementi.size():
+		if _s >= float(_perc.arrivo):
+			_fine_giro()
+		return
+	var el: Dictionary = _perc.elementi[_i]
+	var err := _errore(el)
+	_battiti(err_prima, err, v, dt)
+	if _controlla_linea(err):
+		return
+	if _bot and err >= _bot_errore:
+		_stacca()
+	elif SaltoRegole.esito_mancato(err, el, _fin):
+		_inizia_rifiuto("sotto")
+
+
+func _avanza_in_linea(v: float, dt: float) -> void:
+	## Il dito (o il bot) sterza, il cavallo segue la linea come può: fuori linea fa più strada.
+	var k := SaltoTracciato.curvatura(_tr, _s)
+	if _raddrizza > 0.0:
+		_lin = SaltoLinea.raddrizza(_lin, dt, _raddrizza)
+		_raddrizza = maxf(0.0, _raddrizza - dt)
+		_sterzo = 0.0
+		_s += v * dt
+		return
+	var sterzo := _sterzo + Input.get_axis("ui_left", "ui_right") * STERZO_TASTI * dt
+	if _bot:
+		sterzo = SaltoLinea.sterzo_bot(_lin, k, v, dt)
+	_sterzo = 0.0
+	var st := SaltoLinea.passo(_lin, k, v, sterzo, dt)
+	_lin = {"d": st.d, "e": st.e}
+	_s += float(st.ds)
+
+
+func _controlla_linea(err: float) -> bool:
+	## All'ingresso nella zona d'approccio: troppo fuori linea = scarto (rifiuto); un po' largo = tempo perso.
+	if _controllato == _i or err < -SaltoRegole.ZONA_APPROCCIO:
+		return false
+	_controllato = _i
+	match SaltoLinea.esito(float(_lin.d)):
+		"fuori":
+			_inizia_rifiuto("fuori")
+			return true
+		"largo":
+			_rallenta = DURATA_RALLENTAMENTO
+			_perdita = SaltoLinea.PERDITA_LARGO
+			_raddrizza = RADDRIZZA_LARGO
+			_hud.mostra("Largo!", Color(1.0, 0.8, 0.45), "il cavallo si raddrizza: tempo perso")
+	return false
+
+
+func _battiti(err_prima: float, err: float, v: float, dt: float) -> void:
+	## La conta "3… 2… 1…" al ritmo delle falcate, col battito degli zoccoli.
+	var f := SaltoFalcate.lunghezza(v)
+	var passati := SaltoFalcate.battiti_passati(err_prima, err, f)
+	for n in passati:
+		_suono.conta(n)
+		_hud.conta(n, true)
+		_falcata_fase = 0.0
+	if passati.is_empty():
+		_hud.conta(SaltoFalcate.battito(err, f), false)
+	_falcata_fase += dt * SaltoFalcate.FREQUENZA
+	if _falcata_fase >= 1.0:
+		_falcata_fase -= 1.0
+		_suono.zoccoli(0.6)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	var tocco: bool = event is InputEventScreenTouch and event.pressed and event.position.y > HUD_ALTO
-	if tocco or event.is_action_pressed("ui_accept"):
+	if event is InputEventScreenTouch:
+		if event.pressed and event.position.y > SaltoHud.ALTO:
+			_tocco()
+	elif event is InputEventScreenDrag:
+		_sterzo += SaltoLinea.sterzo_da_trascinamento(event.relative.x)
+	elif event.is_action_pressed("ui_accept"):
 		_tocco()
 
 
 func _tocco() -> void:
-	# senza cavallo (arg vuoto o id inesistente) il percorso non c'è
+	## Un tocco nella zona d'approccio è lo stacco; prima, il dito sta solo trascinando (sterzo).
 	if _cav.is_empty() or not _perc.has("elementi") or _fase != "corsa" or _i >= _perc.elementi.size():
 		return
 	if _errore(_perc.elementi[_i]) < -SaltoRegole.ZONA_APPROCCIO:
-		return   # nessun ostacolo in avvicinamento: il tocco non conta
+		return
 	_stacca()
 
 
@@ -348,29 +336,33 @@ func _stacca() -> void:
 	if e.esito == "rifiuto":
 		_inizia_rifiuto("presto")
 		return
-	var x1 := _x + SaltoPercorso.lunghezza_salto(el)
-	var h := float(el.altezza) * CM_PX + ALZO_PX
+	var s1 := _s + SaltoPercorso.lunghezza_salto(el)
+	var h := ALZO_BASE + float(el.altezza) / 100.0 * ALZO_ALTEZZA
 	if el.tipo == "riviera":
 		var fine := SaltoPercorso.fine_elemento(el)
-		x1 = fine - 0.6 if e.esito == "acqua" else maxf(x1, fine + 0.7)
-		h = ALZO_RIVIERA_PX
+		s1 = fine - 0.6 if e.esito == "acqua" else maxf(s1, fine + 0.7)
+		h = ALZO_RIVIERA
 	elif e.esito == "abbattuto":
-		h = float(el.altezza) * CM_PX + ALZO_ABBATTUTO_PX
-	_salto = {"x0": _x, "x1": x1, "h": h, "esito": e, "segnato": false,
+		h *= ALZO_ABBATTUTO
+	_salto = {"s0": _s, "s1": s1, "h": h, "esito": e, "segnato": false,
 		"centro": (float(el.x) + SaltoPercorso.fine_elemento(el)) * 0.5}
 	_fase = "salto"
-	_vista.salta((x1 - _x) / _velocita() / _veloce)
+	_raddrizza = 0.0
+	_hud.conta(0, false)
+	_visuale.salta()
 
 
 func _vola(dt: float) -> void:
-	_x += _velocita() * dt
-	var x0 := float(_salto.x0)
-	var x1 := float(_salto.x1)
-	var s := clampf((_x - x0) / (x1 - x0), 0.0, 1.0)
-	_alto = 4.0 * float(_salto.h) * s * (1.0 - s)
-	if not _salto.segnato and _x >= float(_salto.centro) - 0.3:
+	_s += _velocita() * dt
+	_lin = SaltoLinea.raddrizza(_lin, dt, 0.4)
+	var s0 := float(_salto.s0)
+	var s1 := float(_salto.s1)
+	var u := clampf((_s - s0) / (s1 - s0), 0.0, 1.0)
+	_alto = 4.0 * float(_salto.h) * u * (1.0 - u)
+	_incl = -INCLINAZIONE_SALTO * cos(PI * u)
+	if not _salto.segnato and _s >= float(_salto.centro) - 0.3:
 		_segna_esito()
-	if s >= 1.0:
+	if u >= 1.0:
 		_alto = 0.0
 		if not _salto.segnato:
 			_segna_esito()
@@ -386,23 +378,24 @@ func _segna_esito() -> void:
 	_pen += int(e.penalita)
 	_perdita = float(PERDITA.get(esito, 0.0))
 	_rallenta = DURATA_RALLENTAMENTO
-	var o: SaltoOstacoloVista = _ostacoli[_i]
-	o.fatto = true
-	o.queue_redraw()
+	var o: SaltoOstacolo3D = _ostacoli[_i]
+	o.segna_fatto()
 	var commento := SaltoRegole.giudizio(float(e.errore), _fin)
 	match esito:
 		"perfetto":
-			_mostra("Perfetto!", Color(0.85, 1.0, 0.85))
+			_hud.mostra("Perfetto!", Color(0.85, 1.0, 0.85))
 		"buono":
 			# fuori dalla finestra buona ma senza errori: è andata bene, ma va detto
 			var salvato := absf(float(e.errore)) > float(_fin.buono)
-			_mostra("Salvato!" if salvato else "Buono", Stile.CARTA, "stacco " + commento)
+			_hud.mostra("Salvato!" if salvato else "Buono", Stile.CARTA, "stacco " + commento)
 		"abbattuto":
 			o.abbatti(float(e.errore) > 0.0)
-			_mostra("Barriera!", Color(1.0, 0.55, 0.45), "+4 · stacco " + commento if commento != "" else "+4")
+			_regia.mostra(o)
+			_hud.mostra("Barriera!", Color(1.0, 0.55, 0.45), "+4 · stacco " + commento if commento != "" else "+4")
 		"acqua":
-			o.spruzzo(float(_salto.x1) - float(o.el.x))
-			_mostra("Piede in acqua!", Color(0.7, 0.85, 1.0), "+4 · stacco " + commento if commento != "" else "+4")
+			o.spruzzo(float(_salto.s1) - float(o.el.x))
+			_regia.mostra(o)
+			_hud.mostra("Piede in acqua!", Color(0.7, 0.85, 1.0), "+4 · stacco " + commento if commento != "" else "+4")
 
 
 # ---------------------------------------------------------------- rifiuto
@@ -416,15 +409,18 @@ func _inizia_rifiuto(motivo: String) -> void:
 	_sub_rifiuto = "frena"
 	_v_rifiuto = _velocita()
 	_pausa = PAUSA_RIFIUTO
-	var spiega := "troppo presto" if motivo == "presto" else "nessuno stacco"
+	_controllato = -1
+	_raddrizza = 0.0
+	_hud.conta(0, false)
+	var spiega: String = {"presto": "troppo presto", "fuori": "scarto: troppo fuori linea"}.get(motivo, "nessuno stacco")
 	if _elim:
-		_mostra("Eliminato", Color(1.0, 0.55, 0.45), "secondo rifiuto (" + spiega + ")")
+		_hud.mostra("Eliminato", Color(1.0, 0.55, 0.45), "secondo rifiuto (" + spiega + ")")
 	else:
-		_mostra("Rifiuto", Color(1.0, 0.75, 0.4), "+4 · " + spiega)
+		_hud.mostra("Rifiuto", Color(1.0, 0.75, 0.4), "+4 · " + spiega)
 	# in una combinazione si riparte dal primo elemento (barriere rimesse in sella)
 	var primo := SaltoPercorso.primo_del_gruppo(_perc.elementi, _i)
 	var el_primo: Dictionary = _perc.elementi[primo]
-	_x_ripresa = float(el_primo.x) - float(el_primo.ideale) - INDIETRO_M
+	_s_ripresa = float(el_primo.x) - float(el_primo.ideale) - INDIETRO_M
 	for k in range(primo, _i):
 		_ostacoli[k].ripristina()
 		_esiti[k] = ""
@@ -433,30 +429,40 @@ func _inizia_rifiuto(motivo: String) -> void:
 
 
 func _rifiuta(dt: float) -> void:
+	_lin = SaltoLinea.raddrizza(_lin, dt, 0.8)
 	match _sub_rifiuto:
 		"frena":
-			var arresto := float(_salto.get("arresto", _x))
-			var spazio := maxf(arresto - _x, 0.0)
+			var arresto := float(_salto.get("arresto", _s))
+			var spazio := maxf(arresto - _s, 0.0)
 			_v_rifiuto = minf(_v_rifiuto, sqrt(2.0 * DECELERAZIONE * spazio))
-			_x = minf(_x + _v_rifiuto * dt, maxf(arresto, _x))
+			_s = minf(_s + _v_rifiuto * dt, maxf(arresto, _s))
 			if _v_rifiuto < 0.2:
 				_v_rifiuto = 0.0
-				_vista.imposta_andatura("fermo")
+				_visuale.andatura("fermo")
 				_pausa -= dt
 				if _pausa <= 0.0:
 					if _elim:
 						_fine_giro()
 						return
+					_sub_rifiuto = "gira"
+					_visuale.andatura("passo")
+		"gira", "rigira":
+			var meta := PI if _sub_rifiuto == "gira" else TAU
+			_giro_y = minf(_giro_y + PI * dt / DURATA_GIRO, meta)
+			if _giro_y >= meta:
+				if _sub_rifiuto == "gira":
 					_sub_rifiuto = "indietro"
-					_vista.guarda_sinistra = true
-					_vista.imposta_andatura("trotto")
+					_visuale.andatura("trotto")
+				else:
+					_giro_y = 0.0
+					_visuale.andatura("galoppo")
+					_fase = "corsa"
 		"indietro":
-			_x -= VEL_INDIETRO * dt
-			if _x <= _x_ripresa:
-				_x = _x_ripresa
-				_vista.guarda_sinistra = false
-				_vista.imposta_andatura("galoppo")
-				_fase = "corsa"
+			_s -= VEL_INDIETRO * dt
+			if _s <= _s_ripresa:
+				_s = _s_ripresa
+				_sub_rifiuto = "rigira"
+				_visuale.andatura("passo")
 
 
 # ---------------------------------------------------------------- fine del giro e classifica
@@ -464,7 +470,9 @@ func _rifiuta(dt: float) -> void:
 func _fine_giro() -> void:
 	_fase = "fine"
 	_in_tempo = false
-	_vista.imposta_andatura("trotto" if not _elim else "fermo")
+	_hud.conta(0, false)
+	_v_fine = 0.0 if _elim else minf(_velocita(), VEL_DOPO_ARRIVO + 2.0)
+	_visuale.andatura("trotto" if not _elim else "fermo")
 	var ris := SaltoRegole.risultato_giro(_pen, _rifiuti, _tempo, float(_perc.tempo_max))
 	if _elim:
 		ris.eliminato = true
@@ -488,6 +496,15 @@ func _fine_giro() -> void:
 	_concludi()
 
 
+func _dopo_arrivo(dt: float) -> void:
+	## Dopo il traguardo il cavallo rallenta al trotto e si ferma.
+	_v_fine = move_toward(_v_fine, 0.0, FRENATA_ARRIVO * dt)
+	_s += _v_fine * dt
+	_lin = SaltoLinea.raddrizza(_lin, dt, 0.6)
+	if _v_fine <= 0.0 and _visuale.cavallo3d and _visuale.cavallo3d.andatura_attuale != "fermo":
+		_visuale.andatura("fermo")
+
+
 func _annuncia_barrage(bar: Dictionary, n: int) -> void:
 	var v := SaltoUI.pannello_su(SaltoUI.velo(self), false)
 	v.add_child(Stile.titolo("Barrage!"))
@@ -505,7 +522,7 @@ func _annuncia_barrage(bar: Dictionary, n: int) -> void:
 		velo_nodo.queue_free()
 		_barrage = true
 		_prepara_giro(bar)
-		_mostra("Barrage", Stile.CARTA, "ogni decimo conta")
+		_hud.mostra("Barrage", Stile.CARTA, "ogni decimo conta")
 	vai.pressed.connect(parti)
 	v.add_child(vai)
 	if _bot:
@@ -588,115 +605,83 @@ func _tasti_fine(v: VBoxContainer) -> void:
 	v.add_child(hub)
 
 
-# ---------------------------------------------------------------- disegno e HUD
-
-func _terra() -> float:
-	return size.y * Y_TERRA
-
+# ---------------------------------------------------------------- scena e HUD
 
 func _aggiorna_scena(delta: float) -> void:
-	var cam_x := _x * PX_M - size.x * X_CAVALLO
-	_campo.aggiorna(cam_x, size, _terra(), delta)
-	_mondo.position = Vector2(-cam_x, _terra())
-	_vista.position = Vector2(_x * PX_M, -_alto)
-	_ombra.queue_redraw()
-	_freccia.queue_redraw()
-	_messaggio.position.y = _terra() - 250.0
-	_sotto_msg.position.y = _terra() - 200.0
+	## Mette il cavallo (e la camera) sulla linea: punto del tracciato + scarto, direzione + errore, quota del volo.
+	var ps := SaltoTracciato.posa(_tr, _s)
+	var phi := float(ps.phi)
+	var pos: Vector2 = Vector2(ps.pos) + SaltoTracciato.destra(phi) * float(_lin.d)
+	_visuale.transform = SaltoCampo3D.trasforma(pos, phi + float(_lin.e) + _giro_y, _alto)
+	var t := 1.0 - exp(-4.0 * delta)
+	var guarda := 0.0
+	if _fase == "corsa":
+		guarda = clampf((SaltoTracciato.svolta(_tr, _s, SGUARDO_AVANTI) - float(_lin.e)) * SGUARDO_K, -SGUARDO_MAX, SGUARDO_MAX)
+	_sguardo = lerpf(_sguardo, guarda, t)
+	_visuale.sguardo = _sguardo
+	if _fase != "salto":
+		_incl = lerpf(_incl, 0.0, t)
+	_visuale.inclinazione_extra = _incl
+	_compensa_salto(delta)
 
 
-func _disegna_ombra() -> void:
-	var k := clampf(1.0 - _alto / 140.0, 0.4, 1.0)
-	_ombra.draw_set_transform(Vector2(_x * PX_M, 2.0), 0.0, Vector2(1.0, 0.22))
-	_ombra.draw_circle(Vector2.ZERO, 62.0 * k, Color(0.25, 0.18, 0.1, 0.22 * k))
-	_ombra.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-
-
-func _disegna_freccia() -> void:
-	## Prossimo ostacolo ancora fuori dallo schermo: cartellino sul bordo destro con numero e distanza.
-	if _fase == "fine" or _i >= _perc.elementi.size():
+func _compensa_salto(delta: float) -> void:
+	## Nell'animazione del salto il corpo del cavallo avanza e si alza dentro il modello: la camera lo seguirebbe solo
+	## a metà (VisualeFantino.MOLLEGGIO) e finirebbe dietro la sella. Durante il salto spostiamo il cavallo all'indietro
+	## di quanto si muovono gli occhi: il fantino resta in sella, il collo fa la sua bascule davanti a lui; la quota la
+	## dà la parabola del volo.
+	var c3 := _visuale.cavallo3d
+	if c3 == null:
 		return
-	var el: Dictionary = _perc.elementi[_i]
-	var sx := (float(el.x) - _x) * PX_M + size.x * X_CAVALLO
-	if sx < size.x + 10.0:
-		return
-	var metri := int(round(float(el.x) - _x))
-	var r := Rect2(size.x - 92.0, _terra() - 150.0, 80.0, 30.0)
-	_freccia.draw_rect(r, Color(Stile.CARTA, 0.85))
-	var font := ThemeDB.fallback_font
-	_freccia.draw_string(font, r.position + Vector2(6, 21), "%s · %d m" % [SaltoPercorso.etichetta(el), metri],
-		HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 18.0, 14, Stile.INCHIOSTRO)
-	var p := r.position + Vector2(r.size.x - 4.0, r.size.y * 0.5)
-	_freccia.draw_colored_polygon(PackedVector2Array([p + Vector2(-9, -7), p, p + Vector2(-9, 7)]), Stile.VERDE)
+	if _occhi == null:
+		_occhi = c3.attacco("Torso2").get_node_or_null("Occhi")
+		if _occhi == null:
+			return
+		_occhi_riposo = _visuale.to_local(_occhi.global_position) - c3.position
+	var ora := _visuale.to_local(_occhi.global_position) - c3.position
+	var t := 1.0 - exp(-8.0 * delta)
+	_peso_salto = lerpf(_peso_salto, 1.0 if c3.in_salto() else 0.0, t)
+	if not c3.in_salto():
+		_occhi_riposo = _occhi_riposo.lerp(ora, 1.0 - exp(-1.5 * delta))
+	c3.position = -(ora - _occhi_riposo) * _peso_salto
 
 
 func _aggiorna_hud() -> void:
-	_lbl_tempo.text = "%s s  /  %d" % [("%.1f" % _tempo).replace(".", ","), int(_perc.tempo_max)]
-	if _in_tempo and _tempo > float(_perc.tempo_max):
-		_lbl_tempo.add_theme_color_override("font_color", Stile.ROSSO)
-	else:
-		_lbl_tempo.add_theme_color_override("font_color", Stile.INCHIOSTRO)
-	var pen_t := SaltoRegole.penalita_tempo(_tempo, float(_perc.tempo_max))
-	_lbl_pen.text = "%d pen." % (_pen + pen_t)
-	_lbl_pen.add_theme_color_override("font_color", Stile.VERDE if _pen + pen_t == 0 else Stile.ROSSO)
-	_lbl_rif.text = "Rifiuti %d/2" % _rifiuti if _rifiuti > 0 else "Penalità"
+	var fase := "Barrage" if _barrage else ("%d cm" % int(_cat.altezza) if _allenamento() else "Percorso base")
+	var etichette := []
+	for el in _perc.elementi:
+		etichette.append(SaltoPercorso.etichetta(el))
+	var numero := int(_perc.numeri) + 1
+	var prossimo := "Arrivo" if _fase != "fine" else "Giro concluso"
 	if _i < _perc.elementi.size():
 		var el: Dictionary = _perc.elementi[_i]
+		numero = int(el.num)
 		var comb := ""
 		if int(el.get("falcate", 0)) > 0:
 			comb = " · %d falcat%s" % [int(el.falcate), "a" if int(el.falcate) == 1 else "e"]
-		_lbl_prossimo.text = "%s  %s%s" % [SaltoPercorso.etichetta(el), SaltoPercorso.descrizione(el), comb]
-	else:
-		_lbl_prossimo.text = "Arrivo" if _fase != "fine" else "Giro concluso"
-	_lbl_aiuto.text = _testo_aiuto()
-	_progresso.queue_redraw()
+		prossimo = "%s  %s%s" % [SaltoPercorso.etichetta(el), SaltoPercorso.descrizione(el), comb]
+	_hud.aggiorna({
+		"cat": "%s · %s" % [_cat.breve, fase], "tempo": _tempo, "tempo_max": float(_perc.tempo_max),
+		"pen": _pen + SaltoRegole.penalita_tempo(_tempo, float(_perc.tempo_max)), "rifiuti": _rifiuti,
+		"numero": numero, "numeri": int(_perc.numeri), "prossimo": prossimo, "aiuto": _testo_aiuto(),
+		"esiti": _esiti, "etichette": etichette, "i": _i, "fine": _fase == "fine",
+		"scarto": float(_lin.d), "linea": SaltoLinea.esito(float(_lin.d)),
+		"svolta": SaltoTracciato.svolta(_tr, _s, SGUARDO_AVANTI) if _fase == "corsa" else 0.0,
+	})
 
 
 func _testo_aiuto() -> String:
 	if _fase == "rifiuto":
 		return "Il cavallo si è fermato: torna indietro e riparte."
 	if _bot:
-		return "Prova automatica: stacco nel punto ideale."
-	if _zona:
-		return "Tocca quando il cavallo entra nella zona chiara."
-	return "Tocca per staccare: qui si salta a occhio."
-
-
-func _disegna_progresso() -> void:
-	var n := _esiti.size()
-	if n == 0:
-		return
-	var w := _progresso.size.x
-	var passo := w / float(n)
-	var font := ThemeDB.fallback_font
-	for k in n:
-		var c := Vector2(passo * (k + 0.5), 13.0)
-		var e := String(_esiti[k])
-		var col: Color = COLORE_ESITO.get(e, Stile.CARTA_SCURA)
-		_progresso.draw_circle(c, 10.0 if k == _i and _fase != "fine" else 8.0, col)
-		if k == _i and _fase != "fine":
-			_progresso.draw_arc(c, 12.0, 0.0, TAU, 24, Stile.INCHIOSTRO, 1.5)
-		var etichetta := SaltoPercorso.etichetta(_perc.elementi[k])
-		if passo >= 22.0:
-			_progresso.draw_string(font, c + Vector2(-12, 4), etichetta, HORIZONTAL_ALIGNMENT_CENTER, 24, 9,
-				Stile.CARTA if e != "" else Stile.INCHIOSTRO)
-
-
-func _mostra(testo: String, colore: Color, sotto: String = "") -> void:
-	_messaggio.text = testo
-	_messaggio.add_theme_color_override("font_color", colore)
-	_sotto_msg.text = sotto
-	if _tween_msg:
-		_tween_msg.kill()
-	_messaggio.modulate.a = 1.0
-	_sotto_msg.modulate.a = 1.0
-	_messaggio.pivot_offset = Vector2(size.x * 0.5, 22)
-	_messaggio.scale = Vector2(1.25, 1.25)
-	_tween_msg = create_tween()
-	_tween_msg.tween_property(_messaggio, "scale", Vector2.ONE, 0.18)
-	_tween_msg.tween_interval(1.1 / _veloce)
-	_tween_msg.tween_property(_messaggio, "modulate:a", 0.0, 0.4)
-	_tween_msg.parallel().tween_property(_sotto_msg, "modulate:a", 0.0, 0.4)
+		return "Prova automatica: linea e stacco ideali."
+	if _i < _perc.elementi.size() and _fase == "corsa":
+		var err := _errore(_perc.elementi[_i])
+		if err >= -SaltoFalcate.lunghezza(_velocita()) * 2.5:
+			return "Conta le falcate e tocca sull'1." + (" La zona chiara è la battuta." if _zona else "")
+	if absf(SaltoTracciato.svolta(_tr, _s, SGUARDO_AVANTI)) > 0.12:
+		return "Curva: trascina il dito verso dove gira la linea."
+	return "Trascina a destra e a sinistra per restare sulla linea battuta."
 
 
 func _nessun_cavallo() -> void:
