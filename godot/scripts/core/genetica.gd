@@ -20,6 +20,10 @@ const LOCI := {
 	"Z": ["Z", "n"], "F": ["F", "f"], "TO": ["TO", "n"], "LP": ["LP", "n"], "PATN": ["P", "n"],
 }
 
+## Probabilità predefinita dell'allele dominante in una popolazione mista (le razze la cambiano in Cavallo.RAZZE).
+const FREQ_BASE := {"E": 0.55, "A": 0.5, "Cr": 0.06, "D": 0.05, "G": 0.08, "Z": 0.03, "F": 0.8,
+	"TO": 0.04, "LP": 0.02, "PATN": 0.3}
+
 ## Età (anni) a cui un grigio è del tutto bianco.
 const GRIGIO_ANNI := 8.0
 
@@ -64,11 +68,9 @@ static func coppia(rng: RandomNumberGenerator, locus: String, p_dominante: float
 static func geni_casuali(rng: RandomNumberGenerator, frequenze: Dictionary = {}) -> Dictionary:
 	## frequenze: locus → probabilità dell'allele dominante (mancanti = valori predefiniti di una popolazione mista).
 	## Un valore Array forza la coppia (es. {"E": ["E", "E"]}).
-	var base := {"E": 0.55, "A": 0.5, "Cr": 0.06, "D": 0.05, "G": 0.08, "Z": 0.03, "F": 0.8,
-		"TO": 0.04, "LP": 0.02, "PATN": 0.3}
 	var g := {}
 	for locus in LOCI:
-		var f = frequenze.get(locus, base[locus])
+		var f = frequenze.get(locus, FREQ_BASE[locus])
 		g[locus] = (f as Array).duplicate() if f is Array else coppia(rng, locus, float(f))
 	return g
 

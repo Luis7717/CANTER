@@ -22,8 +22,9 @@ func _esegui() -> void:
 	var falliti := 0
 	for f in file:
 		var script: Script = load("res://tests/" + f)
-		if script == null:
-			print("ERRORE: non riesco a caricare ", f)
+		# un file che non compila non deve passare in silenzio come "0 test"
+		if script == null or not script.can_instantiate():
+			print("  NO   ", f, " :: lo script non si carica o non compila")
 			falliti += 1
 			continue
 		for m in script.get_script_method_list():

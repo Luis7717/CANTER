@@ -123,7 +123,8 @@ func scopri(c: Dictionary) -> Array:
 		if not sc.motivi.has(mot):
 			sc.motivi[mot] = oggi()
 			nuove.append(Genetica.MOTIVI[mot])
-	if not sc.razze.has(c.razza):
+	# "Meticcio" (puledri di razze diverse) non è una voce della collezione
+	if Cavallo.RAZZE.has(c.razza) and not sc.razze.has(c.razza):
 		sc.razze[c.razza] = oggi()
 		nuove.append(c.razza)
 	return nuove
