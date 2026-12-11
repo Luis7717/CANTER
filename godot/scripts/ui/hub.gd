@@ -70,6 +70,12 @@ func _intestazione(v: VBoxContainer) -> void:
 	_info = Stile.etichetta("", Stile.DIM_PICCOLO, Stile.CUOIO_SCURO)
 	_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(_info)
+	# riapre la creazione del fantino
+	var nome_fantino := String(Gioco.s.fantino.get("nome", ""))
+	var tasto_fantino := Stile.tasto(("Fantino · " + nome_fantino) if nome_fantino != "" else "Il tuo fantino", false)
+	tasto_fantino.custom_minimum_size = Vector2(0, Stile.TOCCO_MINIMO)
+	tasto_fantino.pressed.connect(func(): Gioco.apri("fantino", {"primo": false}))
+	v.add_child(tasto_fantino)
 
 
 func _crea_palco(v: VBoxContainer) -> void:
