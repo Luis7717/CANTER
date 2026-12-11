@@ -52,13 +52,14 @@ static func costo_energia(secondi: Dictionary, frazione: float) -> int:
 
 static func effetti(c: Dictionary, dati: Dictionary) -> Dictionary:
 	## Calcola (senza toccare il cavallo) gli effetti. dati: sentiero, frazione, secondi, fiori, umore_delta,
-	## inciampi, foto (quante), selvatico (bool).
+	## inciampi, foto (quante), selvatico (bool), carezze (spaventi calmati in tempo: +legame, vedi Spaventi).
 	var sid := String(dati.get("sentiero", "bosco"))
 	var fr := clampf(float(dati.get("frazione", 1.0)), 0.0, 1.0)
 	var secondi: Dictionary = dati.get("secondi", {})
 	var completa := fr >= 0.999
 	# proporzionale al tratto percorso: uscire subito non dà legame (prima +3 gratis a ogni uscita)
 	var legame := int(round((LEGAME_BASE + 2.0) * fr)) + (LEGAME_SENZA_INCIAMPI if completa and int(dati.get("inciampi", 0)) == 0 else 0)
+	legame += Spaventi.legame(int(dati.get("carezze", 0)))
 	var punti := (0.5 + float(Sentieri.SENTIERI[sid].allenamento)) * Cavallo.forma(c) * fr
 	punti += float(secondi.get("galoppo", 0.0)) / 60.0
 	return {

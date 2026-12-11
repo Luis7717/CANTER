@@ -1,26 +1,26 @@
 extends Control
-## Passeggiata: vista di lato, paesaggio in parallasse, il cavallo al 35% della larghezza.
-## arg {id, sentiero}; senza arg: primo cavallo montabile, Bosco.
+## Passeggiata in prima persona, dagli occhi del fantino (VisualeFantino), sul sentiero 3D (MondoSentiero).
+## arg {id, sentiero}; senza arg: primo cavallo montabile, Bosco. Le regole sono quelle di Sentieri, Selvatici,
+## EsitoPasseggiata e Spaventi (logica pura, testata): qui si vede e si gioca col dito.
+##   tocco su un oggetto vicino = lo raccogli · tocco altrove = salto del tronco · trascina = guardati intorno e
+##   sterza un po' · scorri sul collo (in basso) quando si spaventa = lo calmi.
 ## Argomenti di prova (dopo `--`): --sentiero=lago --ora=tramonto --bot --selvatico --andatura=galoppo
-##   --ramo=1 --veloce=4 (tempo accelerato) --parti-da=200 (metri)
+##   --ramo=1 --veloce=4 (tempo accelerato) --parti-da=200 (metri, o selvatico|bivio|panorama) --porta --spavento[=causa] (uno spavento subito)
 
 var arg: Dictionary = {}
 
-const X_CAVALLO := 0.35
-const Y_ORIZZONTE := 0.50
-const Y_TERRA := 0.71
-const SCALA_CAVALLO := 0.72
 const ACCELERAZIONE := 6.0         ## m/s² nel cambio d'andatura
-const SPAVENTO := 0.9              ## secondi fermo dopo un inciampo
-const SALTO_ALTEZZA := 62.0
-const AVVISO_RAMO := 22.0          ## metri
+const SPAVENTO := 0.9              ## secondi fermo dopo un inciampo o uno scarto
+const SALTO_ALTEZZA := 0.85        ## metri
+const AVVISO_RAMO := 22.0          ## metri (delle regole)
 const AVVISO_BIVIO := 42.0
 const APPARE_SELVATICO := 12.0
-const RAGGIO_TOCCO := 36.0
-const Y_OGGETTI := 92.0            ## pixel sopra il terreno
-const MARGINE_FOTO := 40.0
-const DURATA_SCRITTE := 1.5        ## secondi delle scritte fluttuanti ("+1 mela")
-const DIM_SCRITTE := 22
+const DISTANZA_SPAVENTO := 6.5     ## metri (delle regole) prima della causa: il cavallo si irrigidisce
+const RAGGIO_TOCCO := 58.0         ## pixel attorno all'oggetto
+const PORTATA := 12.0              ## metri del mondo: più lontano non si arriva a prenderlo
+const LATERALE_MAX := 1.0          ## metri di sterzata sul sentiero
+const SOGLIA_TRASCINA := 14.0      ## pixel: oltre è un trascinamento, non un tocco
+const PANORAMA_VISTA := 150.0      ## metri del mondo
 
 var _cav: Dictionary = {}
 var _sid := "bosco"
@@ -37,32 +37,41 @@ var _umore_delta := 0
 var _inciampi := 0
 var _salti := 0
 var _tronchi := 0
+var _carezze := 0
+var _spaventi_visti := 0
 var _foto: Array = []
 var _foto_nuove: Array = []
 var _scelte: Array = []
+var _ramo := -1                    ## ramo del bivio scelto (-1 finché non si sceglie)
 var _salto := {}                   ## {t, durata} mentre è in aria
 var _tronco_prenotato: Dictionary = {}
-var _bivio: Dictionary = {}        ## bivio in vista, non ancora deciso
-var _panorama: Dictionary = {}     ## panorama fotografabile adesso
-var _selv: Dictionary = {}         ## {ev, stato, cavallo, vista}
+var _bivio: Dictionary = {}
+var _panorama: Dictionary = {}
+var _paura: Dictionary = {}        ## spavento in corso: {ev, stato} (stato di Spaventi)
+var _selv: Dictionary = {}         ## {ev, stato, cavallo, nodo}
 var _finito := false
-var _galleggianti: Array = []
 var _prova := {}
 var _st: Dictionary = {}
 var _tempo := 0.0
+var _scala := 0.5
+var _sguardo := 0.0
+var _laterale := 0.0
+var _scarto := 0.0                 ## secondi dello scarto laterale (scossa)
+var _scarto_lato := 1.0
+var _dito := {}                    ## {da, modo: "tocco"|"sguardo"|"carezza", punti, sguardo0}
+var _bot_carezza := 0.0           ## solo prove: secondi di carezza del bot (BotPasseggiata)
 
-var _fondo: PaesaggioSentiero
-var _davanti: PaesaggioSentiero
-var _dietro: Node2D
-var _sopra: Node2D
-var _vista: CavalloVista
-var _barra: ProgressBar
-var _titolo: Label
-var _conti: Label
-var _msg: Label
-var _azioni: HBoxContainer
-var _riga_andature: HBoxContainer
-var _azioni_chiave := ""
+var _vp: SubViewport
+var _mondo: MondoSentiero
+var _tracciato: TracciatoSentiero
+var _visuale: VisualeFantino
+var _hud: HudPasseggiata
+var _rng_mesh: RandomNumberGenerator
+
+
+static func scala_mondo() -> float:
+	## Metri del mondo per ogni metro delle regole: al trotto il terreno scorre alla velocita_suolo() del cavallo.
+	return float(Cavallo3D.VELOCITA.trotto) / float(Sentieri.VELOCITA.trotto)
 
 
 func _ready() -> void:
@@ -72,26 +81,18 @@ func _ready() -> void:
 	if _cav.is_empty():
 		_senza_cavallo()
 		return
-	var opz := {"niente_selvatico": EsitoPasseggiata.gia_incontrato_oggi(_st, _sid, Gioco.oggi()),
-		"forza_selvatico": _prova.has("selvatico")}
-	if _prova.has("selvatico"):
-		opz.niente_selvatico = false
-	_percorso = Sentieri.genera(_sid, Gioco.rng("passeggiata_" + _sid), opz)
-	_eventi = _percorso.eventi.duplicate()
-	_lung = float(_percorso.lunghezza)
-	if _prova.has("ora"):
-		_percorso.ora = String(_prova.ora)
-	if _prova.has("parti-da"):
-		_dist = clampf(float(_prova["parti-da"]), 0.0, _lung - 5.0)
-		for ev in _eventi:
-			if float(ev.pos) < _dist - 2.0:
-				ev["fatto"] = true
-	if _prova.has("veloce"):
-		Engine.time_scale = clampf(float(_prova.veloce), 0.1, 30.0)
-	_costruisci_scena()
-	_costruisci_interfaccia()
+	_prepara_percorso()
+	_costruisci_3d()
+	_hud = HudPasseggiata.new()
+	add_child(_hud)
+	_hud.costruisci("%s · %s" % [Sentieri.nome(_sid), String(_cav.nome)])
+	_hud.indietro.connect(_indietro)
+	_hud.andatura_scelta.connect(func(n: String):
+		if not _finito and _andatura != n:
+			_imposta_andatura(n))
+	_hud.conti(_raccolti)
 	_imposta_andatura(String(_prova.get("andatura", "trotto")) if _prova.has("bot") else "passo")
-	_msg.text = "%s, %s. Tocca gli oggetti per raccoglierli." % [Sentieri.SENTIERI[_sid].titolo, _testo_ora()]
+	_hud.messaggio("%s, %s. Tocca gli oggetti vicini per raccoglierli." % [Sentieri.SENTIERI[_sid].titolo, _testo_ora()])
 
 
 func _exit_tree() -> void:
@@ -116,108 +117,94 @@ func _scegli_cavallo_e_sentiero() -> void:
 		_cav = Sentieri.primo_montabile(Gioco.cavalli(), Gioco.oggi())
 
 
+func _prepara_percorso() -> void:
+	var opz := {"niente_selvatico": EsitoPasseggiata.gia_incontrato_oggi(_st, _sid, Gioco.oggi()),
+		"forza_selvatico": _prova.has("selvatico")}
+	if _prova.has("selvatico"):
+		opz.niente_selvatico = false
+	_percorso = Sentieri.genera(_sid, Gioco.rng("passeggiata_" + _sid), opz)
+	_eventi = _percorso.eventi.duplicate()
+	_lung = float(_percorso.lunghezza)
+	if _prova.has("ora") and String(_prova.ora) in Sentieri.ORE:
+		_percorso.ora = String(_prova.ora)
+	var spaventi := Spaventi.genera(_percorso, Gioco.rng("spaventi_" + _sid))
+	if _prova.has("spavento"):
+		var causa := String(_prova.spavento) if String(_prova.spavento) in Spaventi.TESTI else String(Spaventi.cause(_sid)[1])
+		spaventi.push_front({"pos": _partenza_di_prova(String(_prova.get("parti-da", "0"))) + Sentieri.INIZIO * 0.5,
+			"tipo": "spavento", "causa": causa})
+	_eventi.append_array(spaventi)
+	Sentieri.ordina(_eventi)
+	if _prova.has("parti-da"):
+		_dist = clampf(_partenza_di_prova(String(_prova["parti-da"])), 0.0, _lung - 5.0)
+		for ev in _eventi:
+			if float(ev.pos) < _dist - 2.0:
+				ev["fatto"] = true
+	if _prova.has("veloce"):
+		Engine.time_scale = clampf(float(_prova.veloce), 0.1, 30.0)
+
+
+func _partenza_di_prova(v: String) -> float:
+	## --parti-da=METRI, oppure =selvatico / =bivio / =panorama: poco prima di quell'evento.
+	for ev in _eventi:
+		if String(ev.tipo) == v:
+			return float(ev.pos) - (16.0 if v == "selvatico" else 30.0)
+	return float(v)
+
+
 func _testo_ora() -> String:
 	return {"alba": "all'alba", "giorno": "in pieno giorno", "tramonto": "al tramonto"}.get(String(_percorso.ora), "")
 
 
-# ---------------------------------------------------------------- costruzione
+# ---------------------------------------------------------------- costruzione del 3D
 
-func _costruisci_scena() -> void:
-	_fondo = _nuovo_paesaggio("fondo")
+func _costruisci_3d() -> void:
+	_scala = scala_mondo()
+	var contenitore := SubViewportContainer.new()
+	contenitore.stretch = true
+	contenitore.set_anchors_preset(Control.PRESET_FULL_RECT)
+	contenitore.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(contenitore)
+	_vp = SubViewport.new()
+	_vp.own_world_3d = true
+	_vp.msaa_3d = Viewport.MSAA_2X
+	_vp.size = Vector2i(maxi(int(size.x), 2), maxi(int(size.y), 2))
+	contenitore.add_child(_vp)
+	var bivio := _evento_bivio()
+	_tracciato = TracciatoSentiero.crea(_sid, _lung * _scala + MondoSentiero.OLTRE, Gioco.rng("tracciato_" + _sid),
+		float(bivio.get("pos", -1.0)) * _scala, float(bivio.get("fine", -1.0)) * _scala)
+	_mondo = MondoSentiero.new()
+	_vp.add_child(_mondo)
+	_mondo.costruisci(_sid, String(_percorso.ora), _tracciato, Gioco.rng("mondo_" + _sid))
+	_visuale = VisualeFantino.new()
+	_vp.add_child(_visuale)
+	_visuale.camera.far = 1200.0
+	_visuale.imposta(_cav, Gioco.s.get("fantino", {}))
+	_rng_mesh = Gioco.rng("oggetti3d_" + _sid)
 	for ev in _eventi:
-		if String(ev.tipo) == "panorama":
-			_fondo.soggetti.append({"id": ev.id, "pos": float(ev.pos)})
-	_dietro = Node2D.new()
-	_dietro.draw.connect(_disegna_dietro)
-	add_child(_dietro)
-	_vista = CavalloVista.new()
-	_vista.imposta(_cav, Gioco.oggi())
-	_vista.scale = Vector2(SCALA_CAVALLO, SCALA_CAVALLO)
-	var luce: Color = PaesaggioSentiero.ORE[_percorso.ora].luce
-	_vista.modulate = luce.lerp(Color.WHITE, 0.45)
-	add_child(_vista)
-	_davanti = _nuovo_paesaggio("davanti")
-	_sopra = Node2D.new()
-	_sopra.draw.connect(_disegna_sopra)
-	add_child(_sopra)
-	resized.connect(_disponi)
-	_disponi()
+		_metti_nodo(ev, -1)
+	if not bivio.is_empty():
+		for i in 2:
+			for ev in bivio.opzioni[i].eventi:
+				_metti_nodo(ev, i)
+	_posiziona_cavaliere(0.0)
 
 
-func _nuovo_paesaggio(piano: String) -> PaesaggioSentiero:
-	var p := PaesaggioSentiero.new()
-	p.sentiero = _sid
-	p.ora = String(_percorso.ora)
-	p.piano = piano
-	add_child(p)
-	return p
+func _evento_bivio() -> Dictionary:
+	for ev in _eventi:
+		if String(ev.tipo) == "bivio":
+			return ev
+	return {}
 
 
-func _disponi() -> void:
-	var s := size if size.x > 0.0 else Vector2(390, 844)
-	for p in [_fondo, _davanti]:
-		p.dimensione = s
-		p.y_orizzonte = s.y * Y_ORIZZONTE
-		p.y_terra = s.y * Y_TERRA
-		p.x_riferimento = s.x * X_CAVALLO
-		p.avanzamento = _dist
-	_vista.position = Vector2(s.x * X_CAVALLO, s.y * Y_TERRA)
-
-
-func _costruisci_interfaccia() -> void:
-	# in alto: indietro, titolo, conti, avanzamento
-	var alto := Stile.pannello()
-	alto.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	alto.offset_left = 10
-	alto.offset_right = -10
-	alto.offset_top = 40
-	alto.modulate = Color(1, 1, 1, 0.94)
-	add_child(alto)
-	var va := VBoxContainer.new()
-	va.add_theme_constant_override("separation", 6)
-	alto.add_child(va)
-	var riga := HBoxContainer.new()
-	riga.add_theme_constant_override("separation", 10)
-	va.add_child(riga)
-	var indietro := Stile.tasto("‹", false)
-	indietro.custom_minimum_size = Vector2(52, 52)
-	indietro.pressed.connect(_indietro)
-	riga.add_child(indietro)
-	var testi := VBoxContainer.new()
-	testi.add_theme_constant_override("separation", 0)
-	testi.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	riga.add_child(testi)
-	_titolo = Stile.etichetta("%s · %s" % [Sentieri.nome(_sid), String(_cav.nome)], Stile.DIM_TESTO)
-	testi.add_child(_titolo)
-	_conti = Stile.etichetta("", Stile.DIM_PICCOLO, Stile.CUOIO)
-	testi.add_child(_conti)
-	_barra = Stile.barra(0.0)
-	va.add_child(_barra)
-	# in basso: messaggio, azioni del momento, andature
-	var basso := Stile.pannello()
-	basso.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	basso.offset_left = 10
-	basso.offset_right = -10
-	basso.offset_bottom = -22
-	basso.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	basso.modulate = Color(1, 1, 1, 0.95)
-	add_child(basso)
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
-	basso.add_child(vb)
-	_msg = Stile.etichetta("", Stile.DIM_PICCOLO)
-	_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_msg.custom_minimum_size = Vector2(0, 38)
-	_msg.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	vb.add_child(_msg)
-	_azioni = HBoxContainer.new()
-	_azioni.add_theme_constant_override("separation", 8)
-	_azioni.custom_minimum_size = Vector2(0, Stile.TASTO_ALTEZZA)
-	vb.add_child(_azioni)
-	_riga_andature = HBoxContainer.new()
-	_riga_andature.add_theme_constant_override("separation", 8)
-	vb.add_child(_riga_andature)
-	_aggiorna_conti()
+func _metti_nodo(ev: Dictionary, ramo: int) -> void:
+	var n := Eventi3D.crea(ev, _rng_mesh, _mondo)
+	if n == null:
+		return
+	_mondo.add_child(n)
+	n.global_transform = Eventi3D.posa(ev, _tracciato, _mondo, _scala, ramo)
+	ev["nodo"] = n
+	if bool(ev.get("fatto", false)) and String(ev.tipo) in Sentieri.OGGETTI:
+		n.visible = false
 
 
 func _senza_cavallo() -> void:
@@ -232,34 +219,7 @@ func _senza_cavallo() -> void:
 
 func _imposta_andatura(a: String) -> void:
 	_andatura = a
-	for figlio in _riga_andature.get_children():
-		figlio.queue_free()
-	for nome in Sentieri.ANDATURE:
-		var t := Stile.tasto(Sentieri.NOMI_ANDATURE[nome], nome == a)
-		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		t.custom_minimum_size = Vector2(0, 56)
-		var n: String = nome
-		t.pressed.connect(func():
-			if not _finito and _andatura != n:
-				_imposta_andatura(n))
-		_riga_andature.add_child(t)
-
-
-func _mostra_azioni(chiave: String, tasti: Array) -> void:
-	## tasti: [[testo, Callable], ...]. Ricostruisce solo se cambia la chiave.
-	if chiave == _azioni_chiave:
-		return
-	_azioni_chiave = chiave
-	for figlio in _azioni.get_children():
-		figlio.queue_free()
-	for d in tasti:
-		var t := Stile.tasto(String(d[0]), true)
-		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		t.clip_text = true
-		t.add_theme_font_size_override("font_size", Stile.DIM_PICCOLO + 1)
-		var f: Callable = d[1]
-		t.pressed.connect(func(): f.call())
-		_azioni.add_child(t)
+	_hud.imposta_andatura(a)
 
 
 # ---------------------------------------------------------------- tempo
@@ -268,45 +228,75 @@ func _process(delta: float) -> void:
 	if _cav.is_empty():
 		return
 	_tempo += delta
-	_aggiorna_galleggianti(delta)
+	if _vp and size.x > 0.0 and Vector2i(size) != _vp.size:
+		_vp.size = Vector2i(size)
 	if _finito:
-		_anima_selvatico(delta)
-		_dietro.queue_redraw()
-		_sopra.queue_redraw()
+		_aggiorna_selvatico(delta)
+		_posiziona_cavaliere(delta)
 		return
 	if _prova.has("bot"):
-		_bot()
+		BotPasseggiata.guida(self, delta)
 	if _spavento > 0.0:
 		_spavento -= delta
+	_aggiorna_paura(delta)
 	var eff := _andatura_effettiva()
 	_vel = move_toward(_vel, float(Sentieri.VELOCITA[eff]), ACCELERAZIONE * delta)
 	_dist += _vel * delta
 	if _secondi.has(eff):
 		_secondi[eff] = float(_secondi[eff]) + delta
-	_vista.imposta_andatura(eff if _vel > 0.3 or eff == "fermo" else "fermo")
-	_aggiorna_salto(delta)
+	var anim := eff if _vel > 0.3 or eff == "fermo" else "fermo"
+	if _visuale.cavallo3d.andatura_attuale != anim and _visuale.cavallo3d.andatura_attuale != "testa_bassa":
+		_visuale.andatura(anim)
 	_controlla_eventi()
 	_aggiorna_selvatico(delta)
-	_anima_selvatico(delta)
-	_fondo.avanzamento = _dist
-	_davanti.avanzamento = _dist
-	_barra.value = 100.0 * _dist / _lung
-	_dietro.queue_redraw()
-	_sopra.queue_redraw()
+	_anima_oggetti()
+	_posiziona_cavaliere(delta)
+	_hud.progresso(100.0 * _dist / _lung)
+	if _prova.has("triangoli"):
+		BotPasseggiata.stampa_triangoli(self)
 	if _dist >= _lung:
 		_fine(false)
 
 
 func _andatura_effettiva() -> String:
-	return "fermo" if _spavento > 0.0 else _andatura
+	if _spavento > 0.0 or (not _paura.is_empty() and String(_paura.stato.esito) == ""):
+		return "fermo"
+	return _andatura
 
 
 func _distanza(ev: Dictionary) -> float:
 	return float(ev.pos) - _dist
 
 
-func _x(ev: Dictionary) -> float:
-	return _fondo.x_riferimento + _distanza(ev) * PaesaggioSentiero.PX_M
+func _posiziona_cavaliere(delta: float) -> void:
+	## Il nodo della visuale sul sentiero (o sul ramo scelto), con la sterzata del dito e il salto.
+	if not _dito.has("modo") or String(_dito.modo) != "sguardo":
+		_sguardo = move_toward(_sguardo, 0.0, 0.7 * delta)
+	_laterale = move_toward(_laterale, _sguardo * LATERALE_MAX, 0.9 * delta)
+	var s := _dist * _scala
+	var y := 0.0
+	if not _salto.is_empty():
+		_salto.t = float(_salto.t) + delta
+		var f := clampf(float(_salto.t) / float(_salto.durata), 0.0, 1.0)
+		y = sin(f * PI) * SALTO_ALTEZZA
+		_visuale.inclinazione_extra = 7.0 * sin(f * TAU)
+		if f >= 1.0:
+			_salto = {}
+			_visuale.inclinazione_extra = 0.0
+	var scossa := 0.0
+	if _scarto > 0.0:
+		_scarto -= delta
+		scossa = _scarto_lato * sin(clampf(_scarto / 0.5, 0.0, 1.0) * PI) * 0.9
+	elif not _paura.is_empty() and String(_paura.stato.esito) == "":
+		scossa = sin(_tempo * 31.0) * 0.025
+		_visuale.inclinazione_extra = -3.0 + sin(_tempo * 23.0) * 0.6
+	var ramo := maxi(_ramo, 0)
+	var lat := _tracciato.scarto_ramo(s, ramo) + _laterale + scossa
+	var lat_avanti := _tracciato.scarto_ramo(s + 2.0, ramo) + _laterale
+	var a := _tracciato.posa(s, lat).origin
+	var b := _tracciato.posa(s + 2.0, lat_avanti).origin
+	_visuale.global_transform = Transform3D(Basis.looking_at(b - a, Vector3.UP), a + Vector3(0, y, 0))
+	_visuale.sguardo = _sguardo
 
 
 # ---------------------------------------------------------------- eventi
@@ -323,8 +313,8 @@ func _controlla_eventi() -> void:
 			"tronco":
 				if d < Sentieri.TRONCO_URTO:
 					_passa_tronco(ev)
-				elif _x(ev) < size.x - 10.0 and not bool(ev.get("saltato", false)):
-					avviso = "Un tronco! Tocca per saltare."
+				elif d < Sentieri.TRONCO_FINESTRA_MAX + 14.0 and not bool(ev.get("saltato", false)):
+					avviso = "Un tronco! Tocca lo schermo per saltare."
 			"ramo":
 				if d < 0.5:
 					_passa_ramo(ev)
@@ -332,44 +322,75 @@ func _controlla_eventi() -> void:
 					avviso = "Ramo basso: rallenta al passo."
 			"bivio":
 				if d < 0.0:
-					_scegli_ramo(ev, 0)
+					_scegli_ramo(ev, _ramo_dallo_sguardo())
 				elif d < AVVISO_BIVIO:
 					bivio_vicino = ev
 			"panorama":
-				var xs := _fondo.x_soggetto(float(ev.pos))
-				if xs < MARGINE_FOTO * 0.5:
+				var vis := _panorama_in_vista(ev)
+				if vis == "passato":
 					ev.fatto = true
-				elif xs < size.x * 0.82 and not ev.id in _foto:
+				elif vis == "si" and not ev.id in _foto:
 					pano_vicino = ev
 			"selvatico":
 				if d < APPARE_SELVATICO:
 					ev.fatto = true
 					_inizia_selvatico(ev)
-			_:
-				if d < -9.0:
+			"spavento":
+				if d < DISTANZA_SPAVENTO:
 					ev.fatto = true
-	if _tronco_prenotato.is_empty() == false and _salto.is_empty():
-		var d := _distanza(_tronco_prenotato)
-		if d <= _decollo():
+					_inizia_paura(ev)
+			_:
+				if d < -6.0:
+					ev.fatto = true
+					if ev.has("nodo"):
+						(ev.nodo as Node3D).visible = false
+	if not _tronco_prenotato.is_empty() and _salto.is_empty():
+		if _distanza(_tronco_prenotato) <= _decollo():
 			_salta()
 	_bivio = bivio_vicino
 	_panorama = pano_vicino
+	_aggiorna_azioni(avviso)
+
+
+func _aggiorna_azioni(avviso: String) -> void:
 	if not _bivio.is_empty():
 		var o: Array = _bivio.opzioni
-		_mostra_azioni("bivio%d" % int(_bivio.pos), [
+		_hud.mostra_azioni("bivio%d" % int(_bivio.pos), [
 			["‹ %s" % o[0].nome, func(): _scegli_ramo(_bivio, 0)],
 			["%s ›" % o[1].nome, func(): _scegli_ramo(_bivio, 1)]])
 		avviso = "Bivio: %s (%s) o %s (%s)?" % [o[0].nome, o[0].descr, o[1].nome, o[1].descr]
 	elif not _panorama.is_empty():
-		_mostra_azioni("foto" + String(_panorama.id), [["Fotografa: %s" % _panorama.nome, _fotografa]])
+		_hud.mostra_azioni("foto" + String(_panorama.id), [["◉  Fotografa: %s" % _panorama.nome, _fotografa]])
 		if avviso == "":
 			avviso = "Punto panoramico!"
 	else:
-		_mostra_azioni("", [])
+		_hud.mostra_azioni("", [])
 	if not _selv.is_empty() and String(_selv.stato.esito) == "":
-		avviso = "Selvatico: resta al passo per avvicinarlo (%d%%)" % int(100.0 * Selvatici.progresso(_selv.stato))
+		avviso = "Un selvatico! Resta al passo per avvicinarlo (%d%%)" % int(100.0 * Selvatici.progresso(_selv.stato))
+	if not _paura.is_empty() and String(_paura.stato.esito) == "":
+		avviso = "%s! Scorri il dito sul collo per calmarlo." % Spaventi.testo(String(_paura.stato.causa))
 	if avviso != "":
-		_msg.text = avviso
+		_hud.messaggio(avviso)
+
+
+func _panorama_in_vista(ev: Dictionary) -> String:
+	## "si" (fotografabile adesso), "no", "passato".
+	var n: Node3D = ev.get("nodo")
+	if n == null:
+		return "no"
+	var s_sogg := float(ev.pos) * _scala + Eventi3D.ANTICIPO_PANORAMA
+	if _dist * _scala > s_sogg + 4.0:
+		return "passato"
+	var cam := _visuale.camera
+	var p := n.global_position + Vector3(0, 2.0, 0)
+	if cam.is_position_behind(p) or cam.global_position.distance_to(p) > PANORAMA_VISTA:
+		return "no"
+	var x := cam.unproject_position(p).x
+	return "si" if x > size.x * 0.04 and x < size.x * 0.96 else "no"
+
+
+func _ramo_dallo_sguardo() -> int:
+	return 1 if _sguardo > 0.3 else 0
 
 
 func _passa_tronco(ev: Dictionary) -> void:
@@ -377,41 +398,55 @@ func _passa_tronco(ev: Dictionary) -> void:
 	_tronchi += 1
 	if bool(ev.get("saltato", false)):
 		_salti += 1
-		_galleggia("Salto pulito", Stile.VERDE.lightened(0.5))
-		_msg.text = "Bel salto."
+		_hud.galleggia("Salto pulito", Stile.VERDE.lightened(0.5), Vector2(size.x * 0.5, size.y * 0.42))
+		_hud.messaggio("Bel salto.")
 		if is_same(_tronco_prenotato, ev):
 			_tronco_prenotato = {}
 		return
+	_inciampa("Inciampo! %s si è spaventat%s." % [String(_cav.nome), _desinenza()])
+
+
+func _inciampa(testo: String) -> void:
+	## Regola esistente: inciampo = umore giù, fermo un attimo, si torna al passo.
 	_inciampi += 1
 	_umore_delta += EsitoPasseggiata.UMORE_INCIAMPO
 	_spavento = SPAVENTO
 	_vel = 0.0
 	if _andatura != "passo":
 		_imposta_andatura("passo")
-	_galleggia("%d umore" % EsitoPasseggiata.UMORE_INCIAMPO, Stile.ROSSO.lightened(0.3))
-	_msg.text = "Inciampo! %s si è spaventat%s." % [String(_cav.nome), "a" if String(_cav.sesso) == "F" else "o"]
+	_hud.galleggia("%d umore" % EsitoPasseggiata.UMORE_INCIAMPO, Stile.ROSSO.lightened(0.3), Vector2(size.x * 0.5, size.y * 0.42))
+	_hud.messaggio(testo)
+
+
+func _desinenza() -> String:
+	return "a" if String(_cav.sesso) == "F" else "o"
 
 
 func _passa_ramo(ev: Dictionary) -> void:
 	ev.fatto = true
 	if Sentieri.ramo_ok(_andatura_effettiva()):
-		_msg.text = "Sotto il ramo, con calma."
+		_hud.messaggio("Sotto il ramo, con calma.")
 		return
 	_umore_delta += EsitoPasseggiata.UMORE_RAMO
-	_galleggia("%d umore" % EsitoPasseggiata.UMORE_RAMO, Stile.ROSSO.lightened(0.3))
-	_msg.text = "Il ramo vi ha frustati: sotto i rami si va al passo."
+	_hud.galleggia("%d umore" % EsitoPasseggiata.UMORE_RAMO, Stile.ROSSO.lightened(0.3), Vector2(size.x * 0.5, size.y * 0.42))
+	_hud.messaggio("Il ramo vi ha frustati: sotto i rami si va al passo.")
 
 
 func _scegli_ramo(ev: Dictionary, i: int) -> void:
 	if bool(ev.get("fatto", false)):
 		return
 	ev.fatto = true
+	_ramo = i
 	_eventi = Sentieri.con_ramo(_eventi, ev, i)
 	var o: Dictionary = ev.opzioni[i]
 	_scelte.append(String(o.nome))
-	_msg.text = "Verso: %s." % o.nome
+	_hud.messaggio("Verso: %s." % o.nome)
+	# gli oggetti dell'altro ramo restano là, ma non si possono più prendere: li togliamo
+	for e in ev.opzioni[1 - i].eventi:
+		if e.has("nodo") and is_instance_valid(e.nodo):
+			(e.nodo as Node3D).queue_free()
 	_bivio = {}
-	_mostra_azioni("", [])
+	_hud.mostra_azioni("", [])
 
 
 func _fotografa() -> void:
@@ -422,35 +457,101 @@ func _fotografa() -> void:
 	_panorama.fatto = true
 	if EsitoPasseggiata.registra_foto(_st, id, Gioco.oggi()):
 		_foto_nuove.append(id)
-		_msg.text = "Foto nell'album: %s (nuova)." % _panorama.nome
+		_hud.messaggio("Foto nell'album: %s (nuova)." % _panorama.nome)
 	else:
-		_msg.text = "Foto: %s." % _panorama.nome
-	_galleggia("Clic!", Stile.ORO, Vector2(size.x * 0.5, size.y * 0.3))
+		_hud.messaggio("Foto: %s." % _panorama.nome)
+	_hud.galleggia("Clic!", Stile.ORO, Vector2(size.x * 0.5, size.y * 0.3))
 	_panorama = {}
-	_mostra_azioni("", [])
+	_hud.mostra_azioni("", [])
 
 
-func _raccogli(ev: Dictionary) -> void:
+# ---------------------------------------------------------------- oggetti
+
+func _anima_oggetti() -> void:
+	var vicini := []
+	for ev in _eventi:
+		if bool(ev.get("fatto", false)) or not String(ev.tipo) in Sentieri.OGGETTI or not ev.has("nodo"):
+			continue
+		var n: Node3D = ev.nodo
+		var corpo := n.get_node("Corpo") as Node3D
+		corpo.rotation.y = _tempo * 1.6 + float(ev.pos)
+		corpo.position.y = sin(_tempo * 2.4 + float(ev.pos)) * 0.06
+		var sp := _schermo_oggetto(ev)
+		if sp.x > -1.0:
+			vicini.append(sp)
+	_hud.evidenzia = vicini
+
+
+func _schermo_oggetto(ev: Dictionary) -> Vector2:
+	## Posizione sullo schermo dell'oggetto se è a portata (davanti, entro PORTATA metri), altrimenti (-9, -9).
+	var n: Node3D = ev.get("nodo")
+	if n == null or not n.visible:
+		return Vector2(-9, -9)
+	var cam := _visuale.camera
+	var p := n.global_position
+	if cam.is_position_behind(p) or cam.global_position.distance_to(p) > PORTATA:
+		return Vector2(-9, -9)
+	return cam.unproject_position(p)
+
+
+func _raccogli(ev: Dictionary, dove: Vector2) -> void:
 	ev.fatto = true
 	ev["preso"] = true
+	if ev.has("nodo"):
+		(ev.nodo as Node3D).visible = false
 	var tipo := String(ev.tipo)
 	_raccolti[tipo] = int(_raccolti[tipo]) + 1
 	var testo: String = {"mela": "+1 mela", "carota": "+1 carota", "fiore": "+1 fiore"}.get(tipo,
 		"+%d monete" % int(Sentieri.SENTIERI[_sid].monete_ferro))
-	_galleggia(testo, Stile.ORO.lightened(0.25) if tipo == "ferro" else Color(1.0, 0.97, 0.90), Vector2(_x(ev), _fondo.y_terra - Y_OGGETTI))
-	_aggiorna_conti()
+	_hud.galleggia(testo, Stile.ORO.lightened(0.25) if tipo == "ferro" else Color(1.0, 0.97, 0.90), dove)
+	_hud.conti(_raccolti)
 
 
-func _aggiorna_conti() -> void:
-	_conti.text = "Mele %d · Carote %d · Fiori %d · Ferri %d" % [_raccolti.mela, _raccolti.carota, _raccolti.fiore, _raccolti.ferro]
-
-
-# ---------------------------------------------------------------- tocchi e salto
+# ---------------------------------------------------------------- dito: tocchi, sguardo, carezza
 
 func _gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		_tocco(event.position)
+	if _finito or _cav.is_empty():
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_dito_giu(event.position)
+		else:
+			_dito_su(event.position)
 		accept_event()
+	elif event is InputEventMouseMotion and not _dito.is_empty():
+		_dito_muove(event.position)
+		accept_event()
+
+
+func _dito_giu(p: Vector2) -> void:
+	var modo := "tocco"
+	if _paura_attiva() and Spaventi.zona(size).has_point(p):
+		modo = "carezza"
+	_dito = {"da": p, "modo": modo, "punti": [p], "sguardo0": _sguardo}
+
+
+func _dito_muove(p: Vector2) -> void:
+	_dito.punti.append(p)
+	match String(_dito.modo):
+		"carezza":
+			_traccia(p)
+			if Spaventi.carezza_valida(_dito.punti, size):
+				_calma()
+		"tocco":
+			if p.distance_to(_dito.da) > SOGLIA_TRASCINA:
+				_dito.modo = "sguardo"
+		"sguardo":
+			_sguardo = clampf(float(_dito.sguardo0) + (p.x - (_dito.da as Vector2).x) / (size.x * 0.45), -1.0, 1.0)
+
+
+func _dito_su(p: Vector2) -> void:
+	if not _dito.is_empty() and String(_dito.modo) == "tocco":
+		_tocco(p)
+	_dito = {}
+
+
+func _traccia(p: Vector2) -> void:
+	_hud.traccia.append({"p": p, "t": 0.0})
 
 
 func _tocco(p: Vector2) -> void:
@@ -459,8 +560,9 @@ func _tocco(p: Vector2) -> void:
 	for ev in _eventi:
 		if bool(ev.get("fatto", false)) or not String(ev.tipo) in Sentieri.OGGETTI:
 			continue
-		if p.distance_to(Vector2(_x(ev), _fondo.y_terra - Y_OGGETTI)) <= RAGGIO_TOCCO:
-			_raccogli(ev)
+		var sp := _schermo_oggetto(ev)
+		if sp.x > -1.0 and p.distance_to(sp) <= RAGGIO_TOCCO:
+			_raccogli(ev, sp)
 			return
 	for ev in _eventi:
 		if String(ev.tipo) != "tronco" or bool(ev.get("fatto", false)) or bool(ev.get("saltato", false)):
@@ -474,7 +576,7 @@ func _tocco(p: Vector2) -> void:
 					_salta()
 			"presto":
 				if d < Sentieri.TRONCO_FINESTRA_MAX + 6.0:
-					_msg.text = "Ancora un attimo..."
+					_hud.messaggio("Ancora un attimo...")
 		return
 
 
@@ -491,41 +593,82 @@ func _salta() -> void:
 	if not _salto.is_empty():
 		return
 	_salto = {"t": 0.0, "durata": _durata_salto()}
-	_vista.salta(float(_salto.durata))
+	_visuale.salta()
 
 
-func _aggiorna_salto(delta: float) -> void:
-	var base := Vector2(size.x * X_CAVALLO, size.y * Y_TERRA)
-	if _salto.is_empty():
-		var scossa := sin(_tempo * 50.0) * 3.0 if _spavento > 0.0 else 0.0
-		_vista.position = base + Vector2(scossa, 0)
+# ---------------------------------------------------------------- spaventi e carezza
+
+func _paura_attiva() -> bool:
+	return not _paura.is_empty() and String(_paura.stato.esito) == ""
+
+
+func _inizia_paura(ev: Dictionary) -> void:
+	if _paura_attiva():
 		return
-	_salto.t = float(_salto.t) + delta
-	var f := clampf(float(_salto.t) / float(_salto.durata), 0.0, 1.0)
-	_vista.position = base + Vector2(0, -sin(f * PI) * SALTO_ALTEZZA)
-	if f >= 1.0:
-		_salto = {}
+	_spaventi_visti += 1
+	_paura = {"ev": ev, "stato": Spaventi.nuovo(String(ev.causa), _andatura)}
+	_bot_carezza = 0.0
+	if ev.has("nodo") and ev.nodo is Spavento3D:
+		(ev.nodo as Spavento3D).scatta()
+	_visuale.andatura("fermo")
+	_hud.galleggia("!", Stile.ROSSO.lightened(0.2), Vector2(size.x * 0.5, size.y * 0.36))
+
+
+func _aggiorna_paura(delta: float) -> void:
+	if _paura.is_empty():
+		_hud.segnale = {}
+		return
+	var esito_prima := String(_paura.stato.esito)
+	_paura.stato = Spaventi.aggiorna(_paura.stato, delta)
+	if esito_prima == "" and String(_paura.stato.esito) == "scarto":
+		_scarto = 0.5
+		_scarto_lato = -1.0 if int(_tempo * 10.0) % 2 == 0 else 1.0
+		_inciampa("%s ha scartato di lato. La prossima volta accarezzal%s sul collo." % [String(_cav.nome), _desinenza()])
+	if _paura_attiva():
+		_hud.segnale = {"rimasto": Spaventi.rimasto(_paura.stato), "zona": Spaventi.zona(size)}
+	else:
+		_hud.segnale = {}
+		_paura = {}
+		_visuale.inclinazione_extra = 0.0
+
+
+func _calma() -> void:
+	if not _paura_attiva():
+		return
+	_paura.stato = Spaventi.calma(_paura.stato)
+	_carezze += 1
+	_dito = {}
+	_hud.galleggia("+%d legame" % Spaventi.LEGAME_CAREZZA, Stile.VERDE.lightened(0.55), Vector2(size.x * 0.5, size.y * 0.56))
+	_hud.messaggio("Brav%s, tranquill%s. %s si è calmat%s." % [_desinenza(), _desinenza(), String(_cav.nome), _desinenza()])
+	_hud.segnale = {}
+	_paura = {}
+	_visuale.inclinazione_extra = 0.0
+	# abbassa la testa un attimo, sollevato: poi riparte
+	_visuale.andatura("testa_bassa")
+	get_tree().create_timer(0.8).timeout.connect(func():
+		if is_instance_valid(_visuale) and _visuale.cavallo3d.andatura_attuale == "testa_bassa":
+			_visuale.andatura("fermo"))
 
 
 # ---------------------------------------------------------------- selvatico
 
 func _inizia_selvatico(ev: Dictionary) -> void:
 	var c := Selvatici.crea(Gioco.rng("selvatico_" + _sid), String(ev.mantello), Gioco.oggi(), _sid)
-	var v := CavalloVista.new()
-	v.imposta(c, Gioco.oggi())
-	v.guarda_sinistra = true
-	v.imposta_andatura("passo")
-	v.scale = Vector2(0.40, 0.40)
-	v.position = Vector2(size.x + 80.0, _fondo.y_terra - 52.0)
-	v.modulate = _vista.modulate
-	add_child(v)
-	move_child(v, _fondo.get_index() + 1)
-	_selv = {"ev": ev, "stato": Selvatici.stato_iniziale(), "cavallo": c, "vista": v, "fuga_t": 0.0}
-	_galleggia("Un cavallo selvatico!", Stile.ORO, Vector2(size.x * 0.62, _fondo.y_terra - 150.0))
+	var n := Selvatico3D.new()
+	_mondo.add_child(n)
+	n.prepara(c, Gioco.oggi(), _tracciato, _mondo, _dist * _scala)
+	_selv = {"ev": ev, "stato": Selvatici.stato_iniziale(), "cavallo": c, "nodo": n}
+	_hud.galleggia("Un cavallo selvatico!", Stile.ORO, Vector2(size.x * 0.5, size.y * 0.36))
 
 
 func _aggiorna_selvatico(delta: float) -> void:
-	if _selv.is_empty() or String(_selv.stato.esito) != "":
+	if _selv.is_empty():
+		return
+	var n: Selvatico3D = _selv.nodo
+	if is_instance_valid(n):
+		n.aggiorna(delta, String(_selv.stato.esito), Selvatici.progresso(_selv.stato), _dist * _scala,
+			_visuale.cavallo3d.andatura_attuale)
+	if _finito or String(_selv.stato.esito) != "":
 		return
 	_selv.stato = Selvatici.avvicina(_selv.stato, _andatura_effettiva(), delta)
 	var esito := String(_selv.stato.esito)
@@ -534,40 +677,10 @@ func _aggiorna_selvatico(delta: float) -> void:
 	var nome_m := Selvatici.nome_mantello(String(_selv.ev.mantello))
 	EsitoPasseggiata.registra_selvatico(_st, String(_selv.ev.mantello), _sid, Gioco.oggi(), esito)
 	if esito == "avvicinato":
-		_msg.text = "Si è lasciato avvicinare: %s. Ti seguirà fino a casa." % nome_m
-		_galleggia("Si fida di te", Stile.VERDE.lightened(0.5), Vector2(size.x * 0.6, _fondo.y_terra - 150.0))
+		_hud.messaggio("Si è lasciato avvicinare: %s. Ti seguirà fino a casa." % nome_m)
+		_hud.galleggia("Si fida di te", Stile.VERDE.lightened(0.5), Vector2(size.x * 0.62, size.y * 0.4))
 	else:
-		_msg.text = "Il selvatico (%s) è fuggito." % nome_m
-
-
-func _anima_selvatico(delta: float) -> void:
-	if _selv.is_empty():
-		return
-	var v: CavalloVista = _selv.vista
-	if not is_instance_valid(v):
-		return
-	var yt := _fondo.y_terra
-	match String(_selv.stato.esito):
-		"":
-			var pr := Selvatici.progresso(_selv.stato)
-			var bersaglio := Vector2(lerpf(size.x * 0.84, size.x * X_CAVALLO + 150.0, pr), yt - lerpf(52.0, 18.0, pr))
-			v.position = v.position.move_toward(bersaglio, 120.0 * delta)
-			var sc := lerpf(0.40, 0.56, pr)
-			v.scale = Vector2(sc, sc)
-			v.imposta_andatura("passo" if v.position.distance_to(bersaglio) > 2.0 else "fermo")
-		"fuggito":
-			v.guarda_sinistra = false
-			v.imposta_andatura("galoppo")
-			v.position.x += 260.0 * delta
-			if v.position.x > size.x + 200.0:
-				v.queue_free()
-		"avvicinato":
-			# cammina dietro al tuo cavallo
-			v.guarda_sinistra = false
-			var dietro := Vector2(size.x * X_CAVALLO - 120.0, yt - 22.0)
-			v.position = v.position.move_toward(dietro, 140.0 * delta)
-			v.scale = v.scale.move_toward(Vector2(0.56, 0.56), delta)
-			v.imposta_andatura(_vista.andatura if v.position.distance_to(dietro) < 4.0 else "trotto")
+		_hud.messaggio("Il selvatico (%s) è fuggito." % nome_m)
 
 
 func _porta_a_casa() -> String:
@@ -598,8 +711,10 @@ func _fine(anticipata: bool) -> void:
 	if _finito:
 		return
 	_finito = true
-	_vista.imposta_andatura("fermo")
-	_mostra_azioni("", [])
+	_visuale.andatura("fermo")
+	_hud.mostra_azioni("", [])
+	_hud.segnale = {}
+	_hud.evidenzia = []
 	if not _selv.is_empty() and String(_selv.stato.esito) == "":
 		_selv.stato = Selvatici.avvicina(_selv.stato, "galoppo", 0.0)
 		EsitoPasseggiata.registra_selvatico(_st, String(_selv.ev.mantello), _sid, Gioco.oggi(), "fuggito")
@@ -614,7 +729,7 @@ func _fine(anticipata: bool) -> void:
 	var avvicinato := not _selv.is_empty() and String(_selv.stato.esito) == "avvicinato"
 	var eff := EsitoPasseggiata.effetti(_cav, {"sentiero": _sid, "frazione": frazione, "secondi": _secondi,
 		"fiori": int(ric.fiori), "umore_delta": _umore_delta, "inciampi": _inciampi, "foto": _foto.size(),
-		"selvatico": avvicinato})
+		"selvatico": avvicinato, "carezze": _carezze})
 	var reali := EsitoPasseggiata.applica(_cav, eff)
 	_st.uscite = int(_st.get("uscite", 0)) + 1
 	Gioco.salva()
@@ -628,6 +743,8 @@ func _mostra_riepilogo(anticipata: bool, ric: Dictionary, reali: Dictionary, avv
 		righe.append("Ferri di cavallo: %d, cioè %d monete" % [int(_raccolti.ferro), int(ric.monete)])
 	if _tronchi > 0:
 		righe.append("Salti puliti: %d su %d" % [_salti, _tronchi])
+	if _spaventi_visti > 0:
+		righe.append("Spaventi calmati con una carezza: %d su %d" % [_carezze, _spaventi_visti])
 	if not _scelte.is_empty():
 		righe.append("Al bivio: " + ", ".join(_scelte))
 	for id in _foto:
@@ -660,92 +777,3 @@ func _nome_panorama(id: String) -> String:
 		if p.id == id:
 			return String(p.nome)
 	return id
-
-
-# ---------------------------------------------------------------- disegno degli eventi
-
-func _disegna_dietro() -> void:
-	## Tronchi e cartelli: a terra, dietro al cavallo.
-	var yt := _fondo.y_terra
-	var font := ThemeDB.fallback_font
-	for ev in _eventi:
-		var x := _x(ev)
-		if x < -140.0 or x > size.x + 140.0:
-			continue
-		match String(ev.tipo):
-			"tronco":
-				if bool(ev.get("fatto", false)) and _distanza(ev) < -12.0:
-					continue
-				var d := _distanza(ev)
-				var attivo := not bool(ev.get("saltato", false)) and Sentieri.esito_tocco_tronco(d) == "salto"
-				DisegniPasseggiata.tronco(_dietro, Vector2(x, yt + 4.0), attivo, _tempo)
-			"bivio":
-				var o: Array = ev.opzioni
-				DisegniPasseggiata.cartello(_dietro, Vector2(x, yt - 8.0), o[0].nome, o[1].nome, font)
-
-
-func _disegna_sopra() -> void:
-	## Oggetti da toccare, rami bassi e scritte: davanti a tutto.
-	var yt := _fondo.y_terra
-	for ev in _eventi:
-		var x := _x(ev)
-		if x < -140.0 or x > size.x + 140.0:
-			continue
-		var tipo := String(ev.tipo)
-		if tipo in Sentieri.OGGETTI and not bool(ev.get("fatto", false)):
-			DisegniPasseggiata.oggetto(_sopra, tipo, Vector2(x, yt - Y_OGGETTI), _tempo)
-		elif tipo == "ramo":
-			DisegniPasseggiata.ramo(_sopra, Vector2(x - 20.0, yt - 150.0), size.y)
-	var font := ThemeDB.fallback_font
-	for g in _galleggianti:
-		var a := clampf((DURATA_SCRITTE - float(g.t)) / 0.5, 0.0, 1.0)
-		var p: Vector2 = g.pos + Vector2(0, -36.0 * float(g.t))
-		var w := font.get_string_size(String(g.testo), HORIZONTAL_ALIGNMENT_LEFT, -1, DIM_SCRITTE).x
-		_sopra.draw_string_outline(font, p - Vector2(w * 0.5, 0), String(g.testo), HORIZONTAL_ALIGNMENT_LEFT, -1,
-			DIM_SCRITTE, 9, Color(0.16, 0.11, 0.07, a * 0.9))
-		_sopra.draw_string(font, p - Vector2(w * 0.5, 0), String(g.testo), HORIZONTAL_ALIGNMENT_LEFT, -1, DIM_SCRITTE,
-			Color(g.col, a))
-
-
-func _galleggia(testo: String, col: Color, pos := Vector2.ZERO) -> void:
-	if pos == Vector2.ZERO:
-		pos = Vector2(size.x * X_CAVALLO, size.y * Y_TERRA - 190.0)
-	_galleggianti.append({"testo": testo, "col": col, "pos": pos, "t": 0.0})
-
-
-func _aggiorna_galleggianti(delta: float) -> void:
-	for g in _galleggianti:
-		g.t = float(g.t) + delta
-	_galleggianti = _galleggianti.filter(func(g): return float(g.t) < DURATA_SCRITTE)
-
-
-# ---------------------------------------------------------------- guida automatica (solo prove: --bot)
-
-func _bot() -> void:
-	var base := String(_prova.get("andatura", "trotto"))
-	var voglio := base
-	for ev in _eventi:
-		if bool(ev.get("fatto", false)):
-			continue
-		var d := _distanza(ev)
-		match String(ev.tipo):
-			"ramo":
-				if d < 18.0:
-					voglio = "passo"
-			"selvatico":
-				if d < 30.0:
-					voglio = "passo"
-			"tronco":
-				if d < 9.0 and d > 2.5 and not bool(ev.get("saltato", false)):
-					_tocco(Vector2(size.x * X_CAVALLO, size.y * Y_TERRA - 80.0))
-			"mela", "carota", "ferro", "fiore":
-				if d < 6.0 and d > 1.0:
-					_tocco(Vector2(_x(ev), _fondo.y_terra - Y_OGGETTI))
-	if not _selv.is_empty() and String(_selv.stato.esito) == "":
-		voglio = "passo"
-	if not _bivio.is_empty() and _distanza(_bivio) < 20.0:
-		_scegli_ramo(_bivio, clampi(int(_prova.get("ramo", "0")), 0, 1))
-	if not _panorama.is_empty() and _fondo.x_soggetto(float(_panorama.pos)) < size.x * 0.6:
-		_fotografa()
-	if voglio != _andatura and _spavento <= 0.0:
-		_imposta_andatura(voglio)
