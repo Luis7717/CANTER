@@ -50,6 +50,7 @@ var _partecipanti: Array = []
 var _io: Dictionary = {}
 var _barrage := false
 
+const DELTA_MAX := 0.05             ## s: un frame lungo non fa "saltare" metri di percorso
 var _fase := "corsa"             ## corsa | salto | rifiuto | fine
 var _s := AVVIO_M                ## metri lungo la linea (0 = partenza): le x del percorso
 var _lin := SaltoLinea.nuovo()   ## scarto e direzione rispetto alla linea
@@ -203,6 +204,7 @@ func _prepara_giro(perc: Dictionary) -> void:
 func _process(delta: float) -> void:
 	if _cav.is_empty():
 		return
+	delta = minf(delta, DELTA_MAX)  # dopo la costruzione della scena o un ritorno dall'app in pausa
 	var resto := delta * _veloce
 	while resto > 0.0:
 		var dt := minf(resto, PASSO_MAX)
@@ -316,7 +318,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.pressed and event.position.y > SaltoHud.ALTO:
 			_tocco()
 	elif event is InputEventScreenDrag:
-		_sterzo += SaltoLinea.sterzo_da_trascinamento(event.relative.x)
+		if _fase == "corsa":  # in volo, nel rifiuto o a fine giro il dito non sterza
+			_sterzo += SaltoLinea.sterzo_da_trascinamento(event.relative.x)
 	elif event.is_action_pressed("ui_accept"):
 		_tocco()
 

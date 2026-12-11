@@ -227,6 +227,7 @@ func _imposta_andatura(a: String) -> void:
 func _process(delta: float) -> void:
 	if _cav.is_empty():
 		return
+	delta = minf(delta, 0.05)  # dopo la costruzione del sentiero o un ritorno dall'app in pausa: niente metri "saltati"
 	_tempo += delta
 	if _vp and size.x > 0.0 and Vector2i(size) != _vp.size:
 		_vp.size = Vector2i(size)
@@ -665,7 +666,9 @@ func _aggiorna_selvatico(delta: float) -> void:
 	if _selv.is_empty():
 		return
 	var n: Selvatico3D = _selv.nodo
-	if is_instance_valid(n):
+	if is_instance_valid(n) and String(_selv.stato.esito) != "" and n.global_position.distance_to(_visuale.global_position) > 90.0:
+		n.queue_free()  # fuggito o salutato e ormai lontano: non serve più farlo galoppare
+	elif is_instance_valid(n):
 		n.aggiorna(delta, String(_selv.stato.esito), Selvatici.progresso(_selv.stato), _dist * _scala,
 			_visuale.cavallo3d.andatura_attuale)
 	if _finito or String(_selv.stato.esito) != "":

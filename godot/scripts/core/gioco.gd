@@ -43,19 +43,28 @@ func nuova_partita(seme: int = -1) -> void:
 
 
 func carica() -> void:
+	if salvataggio_attivo and not FileAccess.file_exists(PERCORSO) and FileAccess.file_exists(PERCORSO + ".bak"):
+		DirAccess.copy_absolute(PERCORSO + ".bak", PERCORSO)  # chiusa tra le due rinomine di salva()
 	if not salvataggio_attivo or not FileAccess.file_exists(PERCORSO):
 		nuova_partita()
 		return
-	var testo := FileAccess.get_file_as_string(PERCORSO)
-	var dati = JSON.parse_string(testo)
+	var dati = _leggi(PERCORSO)
 	if typeof(dati) != TYPE_DICTIONARY:
-		push_warning("Salvataggio illeggibile: partita nuova")
+		# il file rovinato si mette da parte (così il prossimo salvataggio non lo copia sul .bak buono)
+		DirAccess.remove_absolute(PERCORSO + ".rovinato")
+		DirAccess.rename_absolute(PERCORSO, PERCORSO + ".rovinato")
+		dati = _leggi(PERCORSO + ".bak")  # il salvataggio precedente
+		if typeof(dati) == TYPE_DICTIONARY:
+			push_warning("Salvataggio illeggibile: ripreso il precedente")
+			DirAccess.copy_absolute(PERCORSO + ".bak", PERCORSO)
+	if typeof(dati) != TYPE_DICTIONARY:
+		push_warning("Salvataggio illeggibile: partita nuova (copia in .rovinato)")
 		nuova_partita()
 		return
 	s = dati
 	var base := _predefinito()
 	for k in base:
-		if not s.has(k):
+		if not s.has(k) or typeof(s[k]) != typeof(base[k]):
 			s[k] = base[k]
 	for k in base.scorte:
 		if not s.scorte.has(k):
@@ -66,11 +75,27 @@ func carica() -> void:
 func salva() -> void:
 	if not salvataggio_attivo:
 		return
-	var f := FileAccess.open(PERCORSO, FileAccess.WRITE)
+	# prima su un file temporaneo, poi lo si mette al posto del vecchio (che diventa .bak):
+	# se l'app viene chiusa a metà scrittura, il salvataggio buono resta.
+	var tmp := PERCORSO + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
 		push_error("Impossibile salvare: %s" % FileAccess.get_open_error())
 		return
 	f.store_string(JSON.stringify(s))
+	f.close()
+	if FileAccess.file_exists(PERCORSO):
+		DirAccess.remove_absolute(PERCORSO + ".bak")
+		DirAccess.rename_absolute(PERCORSO, PERCORSO + ".bak")
+	var err := DirAccess.rename_absolute(tmp, PERCORSO)
+	if err != OK:
+		push_error("Impossibile salvare: rinomina fallita (%d)" % err)
+
+
+static func _leggi(percorso: String) -> Variant:
+	if not FileAccess.file_exists(percorso):
+		return null
+	return JSON.parse_string(FileAccess.get_file_as_string(percorso))
 
 
 func rng(tag: String) -> RandomNumberGenerator:

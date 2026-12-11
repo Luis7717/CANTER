@@ -510,6 +510,9 @@ func _va_a_mangiare(azione: String, delta: Dictionary) -> void:
 		_box.riempi(azione)
 	_cavallo.vai_a_mangiare(punto, DURATA_PASTO, _box.global_position)
 	_scritte(delta, _schermo(punto + Vector3(0, 0.5, 0)))
+	# un pasto alla volta: se il precedente non è arrivato, il suo collegamento va tolto
+	for c in _cavallo.arrivato.get_connections():
+		_cavallo.arrivato.disconnect(c.callable)
 	_cavallo.arrivato.connect(func():
 		if not secchio:
 			_box.svuota(DURATA_PASTO), CONNECT_ONE_SHOT)

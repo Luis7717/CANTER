@@ -19,3 +19,13 @@ func test_avena_al_massimo_due_al_giorno() -> void:
 		uguali(Cure.motivo_no(c, "avena", 1, scorte), "", "avena %d" % (i + 1))
 		Cure.segna(c, "avena", 1)
 	vero(Cure.motivo_no(c, "avena", 1, scorte) != "", "terza avena rifiutata")
+
+
+func test_fantino_con_valori_strani_dal_salvataggio() -> void:
+	var f := Fantino.valido({"nome": ["x"], "corpo": 3, "viso": [1, 2], "capelli": {"a": 1}, "giacca": "rosso", "casco": 2.0})
+	uguali(f.nome, "", "nome non testo: vuoto")
+	uguali(f.corpo, Fantino.predefinito().corpo, "corpo non testo: predefinito")
+	uguali(f.viso, Fantino.predefinito().viso, "viso lista: predefinito")
+	uguali(f.capelli, Fantino.predefinito().capelli, "capelli dizionario: predefinito")
+	uguali(f.giacca, Fantino.predefinito().giacca, "giacca testo: predefinito")
+	uguali(f.casco, 2, "numero del JSON reso intero")

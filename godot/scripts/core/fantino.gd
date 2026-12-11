@@ -46,13 +46,21 @@ static func valido(f: Variant) -> Dictionary:
 	if typeof(f) != TYPE_DICTIONARY:
 		return base
 	var out := base.duplicate()
-	out.nome = String(f.get("nome", "")).strip_edges().substr(0, NOME_MAX)
-	out.corpo = String(f.get("corpo", "")) if String(f.get("corpo", "")) in CORPI else base.corpo
-	out.viso = clampi(int(f.get("viso", base.viso)), 0, VISI.size() - 1)
-	out.capelli = clampi(int(f.get("capelli", base.capelli)), 0, CAPELLI.size() - 1)
+	var nome = f.get("nome", "")
+	out.nome = (nome as String).strip_edges().substr(0, NOME_MAX) if typeof(nome) == TYPE_STRING else ""
+	out.corpo = f.corpo if typeof(f.get("corpo")) == TYPE_STRING and f.corpo in CORPI else base.corpo
+	out.viso = clampi(_intero(f.get("viso"), base.viso), 0, VISI.size() - 1)
+	out.capelli = clampi(_intero(f.get("capelli"), base.capelli), 0, CAPELLI.size() - 1)
 	for campo in TAVOLOZZE:
-		out[campo] = clampi(int(f.get(campo, base[campo])), 0, (TAVOLOZZE[campo] as Array).size() - 1)
+		out[campo] = clampi(_intero(f.get(campo), base[campo]), 0, (TAVOLOZZE[campo] as Array).size() - 1)
 	return out
+
+
+static func _intero(v: Variant, predefinito: int) -> int:
+	## Dal JSON arrivano float; qualsiasi altra cosa (testo, liste) vale il predefinito.
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+		return int(v)
+	return predefinito
 
 
 static func colore(f: Dictionary, campo: String) -> Color:

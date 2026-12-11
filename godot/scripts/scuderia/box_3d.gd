@@ -224,12 +224,21 @@ func _finestra(g: Node3D, centro: Vector3, lato: Vector3, dentro: Vector3, buco:
 	_scatola(orizz * Vector3(1, 0.8, 2.6), mezzo - Vector3.UP * (buco.size.y * 0.5 + spessa) + dentro * 0.08, _mat_legno, g)  # davanzale
 
 
+var _pareti_dietro := {}
+var _pareti_pezzi := {}
+
+
 func aggiorna_pareti(camera_pos: Vector3) -> void:
 	## Le pareti tra la camera e il cavallo restano solo come ombra (la luce della finestra non cambia).
 	for nome in _pareti:
 		var p: Array = _pareti[nome]
 		var dietro: bool = camera_pos.dot(p[1]) < float(p[2]) + 0.15
-		for mi in (p[0] as Node3D).find_children("*", "GeometryInstance3D", true, false):
+		if _pareti_dietro.get(nome) == dietro:
+			continue  # niente da cambiare: si tocca la parete solo quando la camera passa dall'altra parte
+		_pareti_dietro[nome] = dietro
+		if not _pareti_pezzi.has(nome):
+			_pareti_pezzi[nome] = (p[0] as Node3D).find_children("*", "GeometryInstance3D", true, false)
+		for mi in _pareti_pezzi[nome]:
 			if mi is Label3D:
 				(mi as Label3D).visible = not dietro
 				continue
@@ -329,6 +338,8 @@ func _attrezzi() -> void:
 
 func riempi(cibo: String) -> void:
 	## Mette il cibo nella mangiatoia (fieno, avena, carote, mele, zollette).
+	if _tw_svuota and _tw_svuota.is_valid():
+		_tw_svuota.kill()  # il pasto di prima non deve far sparire il cibo nuovo
 	for f in _contenuto.get_children():
 		f.queue_free()
 	_contenuto.scale = Vector3.ONE
@@ -391,11 +402,17 @@ func _steli(rng: RandomNumberGenerator) -> void:
 	_contenuto.add_child(mmi)
 
 
+var _tw_svuota: Tween
+
+
 func svuota(durata: float) -> void:
 	## Il cibo cala mentre il cavallo mangia.
 	if not is_inside_tree():
 		return
-	var tw := create_tween()
+	if _tw_svuota and _tw_svuota.is_valid():
+		_tw_svuota.kill()
+	_tw_svuota = create_tween()
+	var tw := _tw_svuota
 	tw.tween_property(_contenuto, "scale", Vector3(0.9, 0.15, 0.9), durata).set_trans(Tween.TRANS_SINE)
 	tw.tween_callback(func():
 		for f in _contenuto.get_children():
