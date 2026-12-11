@@ -61,7 +61,19 @@ func test_strofinare_lontano_non_toglie_niente() -> void:
 	s.free()
 
 
-func test_coccole_sul_muso() -> void:
+func _strofina_dito(s: Control, p: Vector2, px: float) -> void:
+	## Dito giù in p, avanti e indietro per circa px punti, poi su.
+	s._dito(0, p, true)
+	var fatto := 0.0
+	var verso := 1.0
+	while fatto < px:
+		s._trascinato(0, p + Vector2(10.0 * verso, 0), Vector2(20.0 * verso, 0))
+		verso = -verso
+		fatto += 20.0
+	s._dito(0, p, false)
+
+
+func test_coccole_accarezzando_il_muso() -> void:
 	var c: Dictionary = gioco().cavalli()[0]
 	var s := _monta(CURA)
 	_pronta(s)
@@ -69,14 +81,17 @@ func test_coccole_sul_muso() -> void:
 	var r: Array = s._raggio(muso)
 	uguali(s._cavallo.zona(r[0], r[1]), "muso", "il dito sul muso tocca il muso")
 	var legame := int(c.legame)
-	s._tocca(muso)
-	uguali(int(c.legame), legame + 2, "coccole: legame +2")
-	s._tocca(muso)
+	s._dito(0, muso, true)
+	s._dito(0, muso, false)
+	uguali(int(c.legame), legame, "un tocco solo non basta: va accarezzato")
+	_strofina_dito(s, muso, GestiCura.CAREZZA_PX + 20.0)
+	uguali(int(c.legame), legame + 2, "carezza: legame +2")
+	_strofina_dito(s, muso, GestiCura.CAREZZA_PX + 20.0)
 	uguali(int(c.legame), legame + 2, "coccole una volta al giorno")
 	s.free()
 
 
-func test_zoccolo_toccato_alza_la_gamba() -> void:
+func test_curasnetta_alza_lo_zoccolo_e_si_strofina() -> void:
 	var c: Dictionary = gioco().cavalli()[0]
 	var s := _monta(CURA)
 	_pronta(s)
@@ -85,12 +100,65 @@ func test_zoccolo_toccato_alza_la_gamba() -> void:
 	var zoccolo := _sullo_schermo(s, s._cavallo.posizione_zona("zoccolo2"))
 	var r: Array = s._raggio(zoccolo)
 	vero(String(s._cavallo.zona(r[0], r[1])).begins_with("zoccolo"), "il dito sullo zoccolo tocca uno zoccolo")
-	var umore := int(c.bisogni.umore)
-	s._tocca(zoccolo)
-	uguali(Cure.conta(c, "zoccoli", gioco().oggi()), 1, "zoccoli puliti")
-	vero(int(c.bisogni.umore) >= umore, "umore non cala")
-	s._premi("zoccoli")
-	uguali(Cure.conta(c, "zoccoli", gioco().oggi()), 1, "una volta al giorno")
+	s._dito(0, zoccolo, true)
+	s._dito(0, zoccolo, false)
+	uguali(s._zoccolo, -1, "senza curasnetta il piede resta giù")
+	s._premi("curasnetta")
+	uguali(s._strumento, "curasnetta", "curasnetta in mano")
+	s._camera.subito()
+	zoccolo = _sullo_schermo(s, s._cavallo.posizione_zona("zoccolo2"))
+	_strofina_dito(s, zoccolo, GestiCura.STROFINIO_ZOCCOLO_PX * 0.5)
+	vero(s._zoccolo >= 0, "piede alzato")
+	uguali(Cure.conta(c, "zoccoli", gioco().oggi()), 0, "a metà non è ancora pulito")
+	s._camera.subito()
+	zoccolo = _sullo_schermo(s, s._cavallo.posizione_zona("zoccolo%d" % s._zoccolo))
+	_strofina_dito(s, zoccolo, GestiCura.STROFINIO_ZOCCOLO_PX)
+	uguali(Cure.conta(c, "zoccoli", gioco().oggi()), 1, "zoccolo pulito")
+	uguali(s._strumento, "", "curasnetta posata")
+	s._premi("curasnetta")
+	uguali(s._strumento, "", "una volta al giorno: non si riprende")
+	s.free()
+
+
+func test_cibo_trascinato_nella_mangiatoia_o_al_muso() -> void:
+	var c: Dictionary = gioco().cavalli()[0]
+	c.bisogni.fame = 20
+	gioco().aggiungi_scorta("carote", 2)
+	var s := _monta(CURA)
+	_pronta(s)
+	var fieno: int = gioco().scorta("fieno")
+	var muso := _sullo_schermo(s, s._cavallo.posizione_zona("muso"))
+	s._consegna("fieno", muso)
+	uguali(gioco().scorta("fieno"), fieno, "fieno lasciato al muso: non lo mangia")
+	vero(String(s._messaggio.text).contains("mangiatoia"), "dice dove va")
+	s._camera.mira(s._box.punto_mangiatoia() + Vector3(-2.5, 1.5, 0.0), 3.5, 12.0)
+	s._camera.subito()
+	s._consegna("fieno", _sullo_schermo(s, s._box.punto_mangiatoia()))
+	uguali(gioco().scorta("fieno"), fieno - 1, "fieno nella mangiatoia: un fieno in meno")
+	s.free()
+	s = _monta(CURA)
+	_pronta(s)
+	var carote: int = gioco().scorta("carote")
+	s._consegna("carote", _sullo_schermo(s, s._cavallo.posizione_zona("muso")))
+	uguali(gioco().scorta("carote"), carote - 1, "carota al muso: la mangia dalla mano")
+	s.free()
+
+
+func test_acqua_tenendo_premuto_il_secchio() -> void:
+	var c: Dictionary = gioco().cavalli()[0]
+	c.bisogni.sete = 20
+	var s := _monta(CURA)
+	_pronta(s)
+	s._camera.mira(s._box.punto_secchio() + Vector3(-2.5, 1.5, 0.0), 3.5, 12.0)
+	s._camera.subito()
+	var secchio := _sullo_schermo(s, s._box.punto_secchio())
+	s._dito(0, secchio, true)
+	uguali(s._trascina, "secchio", "il dito sul secchio lo riempie")
+	s._process(GestiCura.SECCHIO_SECONDI * 0.5)
+	uguali(int(c.bisogni.sete), 20, "a metà non beve ancora")
+	s._process(GestiCura.SECCHIO_SECONDI)
+	uguali(int(c.bisogni.sete), 100, "secchio pieno: ha bevuto")
+	s._dito(0, secchio, false)
 	s.free()
 
 

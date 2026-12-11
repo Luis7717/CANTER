@@ -211,14 +211,25 @@ func _sparisci(m: Node3D) -> void:
 
 # ---------------------------------------------------------------- movimenti
 
-func alza_zampa(g: int) -> void:
+func alza_zampa(g: int, tieni: float = 1.6) -> void:
+	## Alza la gamba g e la tiene su per `tieni` secondi (poi la riappoggia da sola).
 	if _tw_zampa and _tw_zampa.is_valid():
 		_tw_zampa.kill()
 	_zampa.gamba = g
 	_zampa.alzata = 0.0
 	_tw_zampa = create_tween()
 	_tw_zampa.tween_property(_zampa, "alzata", 1.0, 0.45).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	_tw_zampa.tween_interval(1.6)
+	_tw_zampa.tween_interval(tieni)
+	_tw_zampa.tween_property(_zampa, "alzata", 0.0, 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
+func abbassa_zampa() -> void:
+	if _tw_zampa and _tw_zampa.is_valid():
+		_tw_zampa.kill()
+	if not is_inside_tree():
+		_zampa.alzata = 0.0
+		return
+	_tw_zampa = create_tween()
 	_tw_zampa.tween_property(_zampa, "alzata", 0.0, 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 

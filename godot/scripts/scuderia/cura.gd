@@ -14,11 +14,10 @@ const TEMPO_TOCCO := 450        # ms
 const DURATA_PASTO := 3.2
 const POSTO_FANTINO := Vector3(-1.35, 0.0, -1.75)
 const DISTANZA_FANTINO := 0.7   # metri dalla linea di vista sotto cui il fantino non si mostra   # vicino alla testa, dal lato sinistro
-const AZIONI := [
-	["spazzola", "Spazzola"], ["acqua", "Acqua"], ["zoccoli", "Zoccoli"],
-	["fieno", "Fieno"], ["avena", "Avena"], ["carote", "Carote"],
-	["mele", "Mele"], ["zollette", "Zollette"], ["allenamento", "Allenamento"],
-]
+## Attrezzi da prendere (poi si usa il dito sul cavallo) e cibo da trascinare dove va.
+const ATTREZZI := [["spazzola", "Spazzola"], ["curasnetta", "Curasnetta"], ["allenamento", "Allenamento"]]
+const CIBI := [["fieno", "Fieno"], ["avena", "Avena"], ["carote", "Carota"], ["mele", "Mela"], ["zollette", "Zolletta"]]
+const SPIEGA := "Accarezza il muso col dito. Trascina il cibo dove va. Tieni premuto sul secchio per l'acqua."
 ## Risposte del cavallo, scritte (scelta grafica: casualità libera).
 const RISPOSTE := {
 	"fieno": ["Mastica il fieno con calma.", "Affonda il muso nella mangiatoia."],
@@ -52,7 +51,17 @@ var _azioni: GridContainer
 var _tasti := {}
 var _scelta_allenamento: VBoxContainer
 var _messaggio: Label
-var _spazzolando := false
+var _strumento := ""       ## "" (mani), "spazzola", "curasnetta"
+var _spazzolando: bool:
+	get:
+		return _strumento == "spazzola"
+var _trasporto := ""       ## il cibo che il dito sta trascinando
+var _fantasma: PanelContainer
+var _carezza := 0.0        ## punti di dito già passati sul muso/collo
+var _zoccolo := -1         ## gamba alzata per pulirla con la curasnetta
+var _strofinio := 0.0
+var _riempimento := 0.0    ## secchio sotto il dito: 0..1
+var _acqua_prima := 0.0
 var _dita := {}            ## indice del dito → posizione
 var _trascina := ""        ## "ruota", "spazzola", "pizzica"
 var _mosso := 0.0
@@ -77,9 +86,11 @@ func _ready() -> void:
 	get_tree().create_timer(0.4).timeout.connect(_azione_di_prova)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _cavallo == null:
 		return
+	if _trascina == "secchio":
+		_riempi_secchio(delta)
 	_camera.bersaglio = _cavallo.global_position + Vector3(0, 1.05, 0)
 	_box.aggiorna_pareti(_camera.global_position)
 	# il fantino si scansa (sparisce) quando sta tra la camera e il cavallo
@@ -133,6 +144,16 @@ func _costruisci_tocco() -> void:
 	_segno = ScuderiaSpazzola.new()
 	_segno.visible = false
 	add_child(_segno)
+	_fantasma = Stile.pannello()
+	_fantasma.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fantasma.top_level = true
+	_fantasma.visible = false
+	_fantasma.z_index = 10
+	var l := Stile.etichetta("", 16, Stile.INCHIOSTRO)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.name = "Testo"
+	_fantasma.add_child(l)
+	add_child(_fantasma)
 
 
 # ---------------------------------------------------------------- HUD
@@ -148,7 +169,7 @@ func _costruisci_hud() -> void:
 	spazio.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(spazio)
 	_zoom(spazio)
-	_messaggio = Stile.etichetta("Trascina per girargli intorno. Tocca il muso per le coccole.", 15, Stile.INCHIOSTRO)
+	_messaggio = Stile.etichetta(SPIEGA, 15, Stile.INCHIOSTRO)
 	_messaggio.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_messaggio.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var vetro := _vetro()
@@ -240,16 +261,30 @@ func _adatta_vista() -> void:
 
 func _costruisci_azioni(v: VBoxContainer) -> void:
 	_azioni = GridContainer.new()
-	_azioni.columns = 3
-	_azioni.add_theme_constant_override("h_separation", 6)
+	_azioni.columns = 1
 	_azioni.add_theme_constant_override("v_separation", 6)
 	v.add_child(_azioni)
-	for a in AZIONI:
+	var attrezzi := HBoxContainer.new()
+	attrezzi.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	attrezzi.add_theme_constant_override("separation", 6)
+	_azioni.add_child(attrezzi)
+	for a in ATTREZZI:
 		var azione: String = a[0]
-		var t := _tasto_azione(a[1], azione in ["spazzola", "allenamento"])
+		var t := _tasto_azione(a[1], azione == "allenamento")
 		t.pressed.connect(func(): _premi(azione))
 		_tasti[azione] = t
-		_azioni.add_child(t)
+		attrezzi.add_child(t)
+	var cibi := HBoxContainer.new()
+	cibi.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cibi.add_theme_constant_override("separation", 5)
+	_azioni.add_child(cibi)
+	for a in CIBI:
+		var cibo: String = a[0]
+		var t := _tasto_azione(a[1], false)
+		t.add_theme_font_size_override("font_size", 13)
+		t.button_down.connect(func(): _prendi_cibo(cibo))  # si trascina: si lascia nel box (vedi _input)
+		_tasti[cibo] = t
+		cibi.add_child(t)
 
 
 func _tasto_azione(testo: String, principale: bool) -> Button:
@@ -305,15 +340,17 @@ func _aggiorna() -> void:
 		12, Stile.CUOIO)
 	forma.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_pannello.add_child(forma)
-	for a in AZIONI:
+	for a in ATTREZZI + CIBI:
 		var azione: String = a[0]
 		var t: Button = _tasti[azione]
-		t.text = "%s\n%s" % [a[1], _dettaglio(azione)]
-		var possibile := Cure.motivo_no(_c, azione, oggi, Gioco.s.scorte) == ""
+		var sotto := str(Gioco.scorta(Cure.SCORTA[azione])) if Cure.SCORTA.has(azione) else _dettaglio(azione)
+		t.text = "%s\n%s" % [a[1], sotto]
+		var possibile := Cure.motivo_no(_c, "zoccoli" if azione == "curasnetta" else azione, oggi, Gioco.s.scorte) == ""
 		t.modulate.a = 1.0 if possibile else 0.55
-	if _spazzolando:
-		_tasti.spazzola.text = "Fine\nspazzola"
-		_tasti.spazzola.modulate.a = 1.0
+	for nome in ["spazzola", "curasnetta"]:
+		if _strumento == nome:
+			_tasti[nome].text = "Posa\n" + String(_tasti[nome].text).get_slice("\n", 0).to_lower()
+			_tasti[nome].modulate.a = 1.0
 	_cavallo.aggiorna_sporco(int(_c.bisogni.get("pulizia", 0)))
 
 
@@ -326,8 +363,8 @@ func _dettaglio(azione: String) -> String:
 			return "lucido" if n == 0 else "%d macchi%s" % [n, "a" if n == 1 else "e"]
 		"acqua":
 			return "secchio"
-		"zoccoli":
-			return "fatto" if Cure.conta(_c, "zoccoli", Gioco.oggi()) > 0 else "1 al giorno"
+		"curasnetta":
+			return "fatto" if Cure.conta(_c, "zoccoli", Gioco.oggi()) > 0 else "zoccoli"
 		"allenamento":
 			return "fatto" if Cure.conta(_c, "allenamento", Gioco.oggi()) > 0 else "−20 energia"
 	return ""
@@ -377,15 +414,18 @@ func _dito(indice: int, pos: Vector2, giu: bool) -> void:
 		if _dita.size() == 1:
 			_mosso = 0.0
 			_inizio = Time.get_ticks_msec()
-			_trascina = "spazzola" if _spazzolando and _sul_cavallo(pos) else "ruota"
+			_trascina = _gesto_iniziale(pos)
 			if _trascina == "spazzola":
 				_strofina(pos)
 		elif _dita.size() == 2:
 			_trascina = "pizzica"
 			_pizzico = _distanza_dita()
 		return
-	var era_tocco := _dita.size() == 1 and _trascina == "ruota" and _mosso < SOGLIA_TOCCO \
-		and Time.get_ticks_msec() - _inizio < TEMPO_TOCCO
+	var breve := _dita.size() == 1 and _mosso < SOGLIA_TOCCO and Time.get_ticks_msec() - _inizio < TEMPO_TOCCO
+	var era_tocco := breve and _trascina in ["ruota", "carezza", "zoccolo"]
+	if _trascina == "secchio" and _riempimento < 1.0:
+		_box.livello_acqua(_acqua_prima, true)
+		_di("Tieni il dito sul secchio finché è pieno.")
 	_dita.erase(indice)
 	if era_tocco:
 		_tocca(pos)
@@ -406,6 +446,10 @@ func _trascinato(indice: int, pos: Vector2, rel: Vector2) -> void:
 			_pizzico = d
 		"spazzola":
 			_strofina(pos)
+		"carezza":
+			_accarezza(pos, rel)
+		"zoccolo":
+			_pulisci_zoccolo(pos, rel)
 		"ruota":
 			_camera.ruota(rel)
 
@@ -433,16 +477,17 @@ func _tocca(pos: Vector2) -> void:
 	if z == "":
 		match _box.zona(r[0], r[1]):
 			"secchio":
-				_premi("acqua")
+				_di("Tieni premuto sul secchio per riempirlo.")
 			"mangiatoia":
-				_di("La mangiatoia: scegli fieno, avena o un premio qui sotto.")
+				_di("La mangiatoia: trascinaci il fieno o l'avena da qui sotto.")
 		return
-	if z == "muso":
-		_coccole()
+	if GestiCura.zona_di_carezza(z):
+		_di("Accarezzalo: passa il dito avanti e indietro sul muso.")
 	elif z.begins_with("zoccolo"):
-		_zoccoli(int(z.right(1)))
+		if _strumento != "curasnetta":
+			_di("Prendi la curasnetta qui sotto, poi tocca lo zoccolo.")
 	else:
-		_di("Sbuffa tranquillo. Per le coccole, tocca il muso.")
+		_di("Sbuffa tranquillo. " + SPIEGA)
 
 
 func _strofina(pos: Vector2) -> void:
@@ -460,7 +505,7 @@ func _strofina(pos: Vector2) -> void:
 		_scritte(delta, dove)
 	Gioco.salva()
 	if _cavallo.macchie.is_empty():
-		_spazzolando = false
+		_strumento = ""
 		_segno.visible = false
 		_rispondi("spazzola")
 		_cavallo.per_un_po("testa_bassa", 1.2)
@@ -469,10 +514,13 @@ func _strofina(pos: Vector2) -> void:
 
 # ---------------------------------------------------------------- azioni
 
-func _premi(azione: String) -> void:
+func _premi(azione: String, dalla_mano: bool = false) -> void:
 	var oggi := Gioco.oggi()
 	if azione == "spazzola":
 		_attiva_spazzola(not _spazzolando)
+		return
+	if azione == "curasnetta":
+		_attiva_curasnetta(_strumento != "curasnetta")
 		return
 	_attiva_spazzola(false)
 	if azione == "zoccoli":
@@ -495,6 +543,9 @@ func _premi(azione: String) -> void:
 	_rispondi("troppo" if troppo else azione)
 	if troppo:
 		_cavallo.scuoti_testa()
+		_scritte(delta, _schermo(_cavallo.posizione_zona("muso")))
+	elif dalla_mano:
+		_cavallo.per_un_po("mangia", 1.6)  # lo prende dalla mano
 		_scritte(delta, _schermo(_cavallo.posizione_zona("muso")))
 	else:
 		_va_a_mangiare(azione, delta)
@@ -539,7 +590,12 @@ func _zoccoli(gamba: int) -> void:
 	var delta := Cure.applica(_c, "zoccoli", Gioco.oggi())
 	Gioco.salva()
 	_rispondi("zoccoli")
-	_cavallo.alza_zampa(gamba)
+	if _zoccolo == gamba:
+		_cavallo.abbassa_zampa()
+		_zoccolo = -1
+		_strumento = ""
+	else:
+		_cavallo.alza_zampa(gamba)
 	var dove := _cavallo.posizione_zona("zoccolo%d" % gamba)
 	# la camera va di lato, dalla parte della gamba, per vederla alzarsi
 	var lato := -1.0 if gamba % 2 == 0 else 1.0
@@ -589,9 +645,155 @@ func _attiva_spazzola(si: bool) -> void:
 			_di(no if no != "" else "Il mantello è già lucido.", true)
 			return
 		_di("Strofina col dito sulle macchie di fango. Gira intorno al cavallo per trovarle tutte.")
-	_spazzolando = si
+		if _zoccolo >= 0:
+			_cavallo.abbassa_zampa()
+			_zoccolo = -1
+	_strumento = "spazzola" if si else ("" if _strumento == "spazzola" else _strumento)
 	_segno.visible = false
 	_aggiorna()
+
+
+func _attiva_curasnetta(si: bool) -> void:
+	if si:
+		var no := Cure.motivo_no(_c, "zoccoli", Gioco.oggi())
+		if no != "":
+			_di(no, true)
+			return
+		_strumento = "curasnetta"
+		_di("Tocca uno zoccolo per fargli alzare il piede, poi strofinalo col dito.")
+	else:
+		if _zoccolo >= 0:
+			_cavallo.abbassa_zampa()
+		_zoccolo = -1
+		if _strumento == "curasnetta":
+			_strumento = ""
+	_aggiorna()
+
+
+# ---------------------------------------------------------------- gesti sul cavallo
+
+func _gesto_iniziale(pos: Vector2) -> String:
+	## Che cosa fa il dito appoggiato qui: spazzola, zoccolo, carezza, secchio o girare la camera.
+	var r := _raggio(pos)
+	var z := _cavallo.zona(r[0], r[1])
+	if _strumento == "spazzola" and z != "":
+		return "spazzola"
+	if _strumento == "curasnetta":
+		if _zoccolo >= 0 and pos.distance_to(_schermo(_cavallo.posizione_zona("zoccolo%d" % _zoccolo))) <= GestiCura.RAGGIO_ZOCCOLO_PX:
+			return "zoccolo"
+		if z.begins_with("zoccolo"):
+			_alza_per_pulire(int(z.right(1)))
+			return "zoccolo"
+	if _strumento == "" and GestiCura.zona_di_carezza(z):
+		_carezza = 0.0
+		return "carezza"
+	if z == "" and _box.zona(r[0], r[1]) == "secchio":
+		var no := Cure.motivo_no(_c, "acqua", Gioco.oggi(), Gioco.s.scorte)
+		if no != "":
+			_di(no, true)
+			return "ruota"
+		_riempimento = 0.0
+		_acqua_prima = float(_c.bisogni.get("sete", 0)) / 100.0
+		_di("Riempi il secchio...")
+		return "secchio"
+	return "ruota"
+
+
+func _accarezza(pos: Vector2, rel: Vector2) -> void:
+	_traccia_dito(pos)
+	_carezza += rel.length()
+	if _carezza >= GestiCura.CAREZZA_PX:
+		_trascina = "fatto"
+		_coccole()
+
+
+func _alza_per_pulire(gamba: int) -> void:
+	if _zoccolo == gamba:
+		return
+	if _zoccolo >= 0:
+		_cavallo.abbassa_zampa()
+	_zoccolo = gamba
+	_strofinio = 0.0
+	_cavallo.alza_zampa(gamba, 60.0)
+	var lato := -1.0 if gamba % 2 == 0 else 1.0
+	# di lato e un po' da lontano: si vede tutta la gamba alzata e lo zoccolo da strofinare
+	_camera.mira(_cavallo.to_global(Vector3(lato * 3.0, 0.0, -0.5 if gamba >= 2 else 0.6)), 6.0, 8.0)
+	_di("Alza il piede. Strofina lo zoccolo col dito per pulirlo.")
+
+
+func _pulisci_zoccolo(pos: Vector2, rel: Vector2) -> void:
+	if _zoccolo < 0:
+		return
+	var dove := _schermo(_cavallo.posizione_zona("zoccolo%d" % _zoccolo))
+	if pos.distance_to(dove) > GestiCura.RAGGIO_ZOCCOLO_PX:
+		return
+	_traccia_dito(pos)
+	_strofinio += rel.length()
+	if _strofinio >= GestiCura.STROFINIO_ZOCCOLO_PX:
+		_trascina = "fatto"
+		_zoccoli(_zoccolo)
+	else:
+		_di("Pulisci lo zoccolo... %d%%" % int(_strofinio / GestiCura.STROFINIO_ZOCCOLO_PX * 100.0))
+
+
+func _riempi_secchio(delta: float) -> void:
+	_riempimento = minf(_riempimento + delta / GestiCura.SECCHIO_SECONDI, 1.0)
+	_box.livello_acqua(lerpf(_acqua_prima, 1.0, _riempimento))
+	if _riempimento >= 1.0:
+		_trascina = "fatto"
+		_premi("acqua")
+
+
+func _traccia_dito(pos: Vector2) -> void:
+	_segno.visible = false
+	_scia.aggiungi(pos)
+
+
+# ---------------------------------------------------------------- cibo trascinato
+
+func _prendi_cibo(cibo: String) -> void:
+	var no := Cure.motivo_no(_c, cibo, Gioco.oggi(), Gioco.s.scorte)
+	if no != "":
+		_di(no, true)
+		return
+	_attiva_spazzola(false)
+	_trasporto = cibo
+	(_fantasma.get_node("Testo") as Label).text = String(_tasti[cibo].text).get_slice("\n", 0)
+	_fantasma.reset_size()
+	_di(GestiCura.consiglio(cibo))
+	_muovi_fantasma(get_global_mouse_position())
+
+
+func _muovi_fantasma(p: Vector2) -> void:
+	_fantasma.visible = true
+	_fantasma.global_position = p - Vector2(_fantasma.size.x * 0.5, GestiCura.ALZO_FANTASMA)
+
+
+func _input(event: InputEvent) -> void:
+	# il cibo segue il dito ovunque (anche fuori dal tasto) e si lascia dove si alza il dito
+	if _trasporto == "":
+		return
+	if event is InputEventScreenDrag or event is InputEventMouseMotion:
+		_muovi_fantasma(event.position)
+	elif (event is InputEventScreenTouch or event is InputEventMouseButton) and not event.pressed:
+		var cibo := _trasporto
+		_trasporto = ""
+		_fantasma.visible = false
+		_consegna(cibo, event.position)
+
+
+func _consegna(cibo: String, pos: Vector2) -> void:
+	## Il cibo lasciato qui: nella mangiatoia (fieno, avena) o al muso (premi) lo mangia, altrove no.
+	if _fondo.get_global_rect().has_point(pos):
+		_di(GestiCura.consiglio(cibo))
+		return
+	var r := _raggio(pos)
+	var esito := GestiCura.esito_consegna(cibo, _cavallo.zona(r[0], r[1]), _box.zona(r[0], r[1]))
+	match esito:
+		"ok":
+			_premi(cibo, GestiCura.dove_va(cibo) == "muso")
+		_:
+			_di(GestiCura.consiglio(cibo), esito == "sbagliato")
 
 
 func _apri_rinomina() -> void:
@@ -644,6 +846,12 @@ func _azione_di_prova() -> void:
 					_strofina(s + Vector2(-40 + k * 14, sin(k) * 8))
 		"zoccoli":
 			_zoccoli(2)
+		"curasnetta":
+			_premi("curasnetta")
+			_alza_per_pulire(2)
+		"trasporto":
+			_prendi_cibo("carote")
+			_muovi_fantasma(_schermo(_cavallo.posizione_zona("collo")))
 		"coccole":
 			_coccole()
 		"fieno", "acqua", "carote":
