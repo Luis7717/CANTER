@@ -24,7 +24,7 @@ static func guida(p: Variant, delta: float) -> void:
 					voglio = "passo"
 			"tronco":
 				if d < 9.0 and d > 2.5 and not bool(ev.get("saltato", false)):
-					p._tocco(Vector2(size.x * 0.5, size.y * 0.3))
+					p._salto_tronco()
 			"mela", "carota", "ferro", "fiore":
 				var sp: Vector2 = p._schermo_oggetto(ev)
 				if sp.x > -1.0 and d < 5.0:

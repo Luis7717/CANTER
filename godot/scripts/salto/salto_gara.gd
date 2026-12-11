@@ -50,6 +50,7 @@ var _partecipanti: Array = []
 var _io: Dictionary = {}
 var _barrage := false
 
+var _dito_da := Vector2.INF        ## dove si è appoggiato il dito (INF = nessuno o stacco già dato)
 const DELTA_MAX := 0.05             ## s: un frame lungo non fa "saltare" metri di percorso
 var _fase := "corsa"             ## corsa | salto | rifiuto | fine
 var _s := AVVIO_M                ## metri lungo la linea (0 = partenza): le x del percorso
@@ -121,7 +122,7 @@ func _ready() -> void:
 	add_child(_regia)
 	_regia.prepara(_vp.find_world_3d(), _veloce)
 	_prepara_giro(_perc_base)
-	_hud.mostra("Tieni la linea", Stile.CARTA, "trascina il dito per sterzare, tocca sull'1 della conta per staccare")
+	_hud.mostra("Tieni la linea", Stile.CARTA, "trascina il dito di lato per sterzare, scorri verso l'alto sull'1 della conta per staccare")
 
 
 func _leggi_arg() -> void:
@@ -314,12 +315,15 @@ func _battiti(err_prima: float, err: float, v: float, dt: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Trascinare di lato sterza; scorrere verso l'alto è lo stacco (una volta per appoggio del dito).
 	if event is InputEventScreenTouch:
-		if event.pressed and event.position.y > SaltoHud.ALTO:
-			_tocco()
+		_dito_da = event.position if event.pressed and event.position.y > SaltoHud.ALTO else Vector2.INF
 	elif event is InputEventScreenDrag:
 		if _fase == "corsa":  # in volo, nel rifiuto o a fine giro il dito non sterza
 			_sterzo += SaltoLinea.sterzo_da_trascinamento(event.relative.x)
+		if _dito_da != Vector2.INF and Gesto.scorre_su(_dito_da, event.position, size.y):
+			_dito_da = Vector2.INF
+			_tocco()
 	elif event.is_action_pressed("ui_accept"):
 		_tocco()
 
@@ -681,7 +685,7 @@ func _testo_aiuto() -> String:
 	if _i < _perc.elementi.size() and _fase == "corsa":
 		var err := _errore(_perc.elementi[_i])
 		if err >= -SaltoFalcate.lunghezza(_velocita()) * 2.5:
-			return "Conta le falcate e tocca sull'1." + (" La zona chiara è la battuta." if _zona else "")
+			return "Conta le falcate e scorri in su sull'1." + (" La zona chiara è la battuta." if _zona else "")
 	if absf(SaltoTracciato.svolta(_tr, _s, SGUARDO_AVANTI)) > 0.12:
 		return "Curva: trascina il dito verso dove gira la linea."
 	return "Trascina a destra e a sinistra per restare sulla linea battuta."

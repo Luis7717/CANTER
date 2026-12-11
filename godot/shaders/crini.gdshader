@@ -3,7 +3,7 @@
 // COLOR della mesh: r = posizione lungo la ciocca (0 radice … 1 punta), g = 0 criniera / 1 coda, b = caso della ciocca,
 // a = 1 dove un tobiano può avere ciocche bianche.
 shader_type spatial;
-render_mode cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 uniform vec3 colore : source_color = vec3(0.08, 0.07, 0.07);
 uniform float bianco : hint_range(0.0, 1.0) = 0.0;  // quota di ciocche bianche (tobiano)
@@ -37,6 +37,9 @@ void fragment() {
 	vec3 c = colore * mix(0.80, 1.12, v_r) * mix(0.82, 1.06, v_t);
 	c = mix(c, BIANCO * mix(0.92, 1.0, v_r), v_bianco);
 	ALBEDO = c;
+	if (!FRONT_FACING) {
+		NORMAL = -NORMAL;  // ciocche viste dal retro (da sopra, in sella): illuminate come il davanti
+	}
 	ROUGHNESS = 0.52;
 	SPECULAR = 0.42;
 	RIM = 0.22;

@@ -2,7 +2,7 @@ extends Control
 ## Passeggiata in prima persona, dagli occhi del fantino (VisualeFantino), sul sentiero 3D (MondoSentiero).
 ## arg {id, sentiero}; senza arg: primo cavallo montabile, Bosco. Le regole sono quelle di Sentieri, Selvatici,
 ## EsitoPasseggiata e Spaventi (logica pura, testata): qui si vede e si gioca col dito.
-##   tocco su un oggetto vicino = lo raccogli · tocco altrove = salto del tronco · trascina = guardati intorno e
+##   tocco su un oggetto vicino = lo raccogli · scorri in su = salto del tronco · trascina = guardati intorno e
 ##   sterza un po' · scorri sul collo (in basso) quando si spaventa = lo calmi.
 ## Argomenti di prova (dopo `--`): --sentiero=lago --ora=tramonto --bot --selvatico --andatura=galoppo
 ##   --ramo=1 --veloce=4 (tempo accelerato) --parti-da=200 (metri, o selvatico|bivio|panorama) --porta --spavento[=causa] (uno spavento subito)
@@ -315,7 +315,7 @@ func _controlla_eventi() -> void:
 				if d < Sentieri.TRONCO_URTO:
 					_passa_tronco(ev)
 				elif d < Sentieri.TRONCO_FINESTRA_MAX + 14.0 and not bool(ev.get("saltato", false)):
-					avviso = "Un tronco! Tocca lo schermo per saltare."
+					avviso = "Un tronco! Scorri il dito in su per saltare."
 			"ramo":
 				if d < 0.5:
 					_passa_ramo(ev)
@@ -538,10 +538,15 @@ func _dito_muove(p: Vector2) -> void:
 			_traccia(p)
 			if Spaventi.carezza_valida(_dito.punti, size):
 				_calma()
-		"tocco":
-			if p.distance_to(_dito.da) > SOGLIA_TRASCINA:
-				_dito.modo = "sguardo"
-		"sguardo":
+		"tocco", "sguardo":
+			if Gesto.scorre_su(_dito.da, p, size.y):
+				_dito.modo = "fatto"  # scorrere in su: salto del tronco (una volta per appoggio del dito)
+				_salto_tronco()
+				return
+			if String(_dito.modo) == "tocco":
+				if p.distance_to(_dito.da) > SOGLIA_TRASCINA:
+					_dito.modo = "sguardo"
+				return
 			_sguardo = clampf(float(_dito.sguardo0) + (p.x - (_dito.da as Vector2).x) / (size.x * 0.45), -1.0, 1.0)
 
 
@@ -565,6 +570,12 @@ func _tocco(p: Vector2) -> void:
 		if sp.x > -1.0 and p.distance_to(sp) <= RAGGIO_TOCCO:
 			_raccogli(ev, sp)
 			return
+
+
+func _salto_tronco() -> void:
+	## Scorrere il dito verso l'alto: salto del tronco più vicino (presto = solo un avviso).
+	if _finito or _cav.is_empty():
+		return
 	for ev in _eventi:
 		if String(ev.tipo) != "tronco" or bool(ev.get("fatto", false)) or bool(ev.get("saltato", false)):
 			continue
