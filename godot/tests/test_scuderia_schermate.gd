@@ -1,5 +1,6 @@
 extends Caso
-## Le schermate della scuderia montate davvero (senza fotogrammi): spazzola col dito, coccole sul muso, mercato.
+## Le schermate della scuderia montate davvero (senza fotogrammi): cura 3D (spazzola sulle macchie, coccole sul muso,
+## zoccoli, cibo e limiti) e mercato.
 
 const CURA := "res://scripts/scuderia/cura.gd"
 const MERCATO := "res://scripts/scuderia/mercato.gd"
@@ -13,9 +14,15 @@ func _monta(percorso: String, arg: Dictionary = {}) -> Control:
 	return s
 
 
-func _al_palco(s: Control, punto_vista: Vector2) -> Vector2:
-	## Da coordinate locali della vista a coordinate del palco (come un dito sullo schermo).
-	return s._palco.get_global_transform().affine_inverse() * (s._vista.get_global_transform() * punto_vista)
+func _pronta(s: Control) -> void:
+	## Senza fotogrammi: camera e attacchi alle ossa al loro posto, come dopo il primo disegno.
+	s._camera.subito()
+	s._cavallo.aggiorna_ossa()
+
+
+func _sullo_schermo(s: Control, p: Vector3) -> Vector2:
+	## Da un punto 3D alla posizione del dito sulla schermata.
+	return s._vista.position + s._camera.unproject_position(p)
 
 
 func test_spazzola_toglie_tutte_le_macchie() -> void:
@@ -23,37 +30,67 @@ func test_spazzola_toglie_tutte_le_macchie() -> void:
 	c.bisogni.pulizia = 70
 	c.bisogni.umore = 50
 	var s := _monta(CURA, {"id": int(c.id)})
-	uguali(s._sporco.macchie.size(), 3, "tre macchie disegnate")
+	_pronta(s)
+	uguali(s._cavallo.macchie.size(), 3, "tre macchie di fango sul cavallo")
 	s._premi("spazzola")
 	vero(s._spazzolando, "modalità spazzola")
-	for m in s._sporco.macchie.duplicate():
-		vero(s._vista.contiene(m), "macchia sul cavallo")
-		s._strofina(_al_palco(s, m))
-	uguali(s._sporco.macchie.size(), 0, "nessuna macchia")
+	for m in s._cavallo.macchie.duplicate():
+		# gira la camera dalla parte della macchia, poi ci passa il dito sopra
+		s._camera.mira(m.global_position + m.global_basis.y * 2.0, 3.5, 12.0)
+		s._camera.subito()
+		vero(s._cavallo.macchia_visibile(m, s._camera), "macchia dalla parte della camera")
+		s._strofina(_sullo_schermo(s, m.global_position))
+	uguali(s._cavallo.macchie.size(), 0, "nessuna macchia")
 	uguali(int(c.bisogni.pulizia), 100, "pulizia piena")
 	uguali(int(c.bisogni.umore), 55, "umore +5")
 	vero(not s._spazzolando, "spazzola finita")
+	vero(s._cavallo.c3.sporco < 0.01, "fango dello shader sparito")
+	s.free()
+
+
+func test_strofinare_lontano_non_toglie_niente() -> void:
+	var c: Dictionary = gioco().cavalli()[0]
+	c.bisogni.pulizia = 50
+	var s := _monta(CURA, {"id": int(c.id)})
+	_pronta(s)
+	var prima: int = s._cavallo.macchie.size()
+	s._premi("spazzola")
+	s._strofina(Vector2(5, 5))
+	uguali(s._cavallo.macchie.size(), prima, "nessuna macchia tolta in un angolo")
+	uguali(int(c.bisogni.pulizia), 50, "pulizia invariata")
 	s.free()
 
 
 func test_coccole_sul_muso() -> void:
 	var c: Dictionary = gioco().cavalli()[0]
 	var s := _monta(CURA)
-	var r: Rect2 = s._vista.rettangolo()
-	var muso := Vector2.ZERO
-	for y in range(int(r.position.y), int(r.position.y + r.size.y * 0.5), 4):
-		for x in range(int(r.end.x) - 1, int(r.position.x), -4):
-			if s._sul_muso(Vector2(x, y)):
-				muso = Vector2(x, y)
-				break
-		if muso != Vector2.ZERO:
-			break
-	vero(muso != Vector2.ZERO, "il muso si trova")
+	_pronta(s)
+	var muso := _sullo_schermo(s, s._cavallo.posizione_zona("muso"))
+	var r: Array = s._raggio(muso)
+	uguali(s._cavallo.zona(r[0], r[1]), "muso", "il dito sul muso tocca il muso")
 	var legame := int(c.legame)
-	s._tocca_cavallo(_al_palco(s, muso))
+	s._tocca(muso)
 	uguali(int(c.legame), legame + 2, "coccole: legame +2")
-	s._tocca_cavallo(_al_palco(s, muso))
+	s._tocca(muso)
 	uguali(int(c.legame), legame + 2, "coccole una volta al giorno")
+	s.free()
+
+
+func test_zoccolo_toccato_alza_la_gamba() -> void:
+	var c: Dictionary = gioco().cavalli()[0]
+	var s := _monta(CURA)
+	_pronta(s)
+	s._camera.mira(s._cavallo.to_global(Vector3(-3, 0, -0.5)), 4.0, 10.0)
+	s._camera.subito()
+	var zoccolo := _sullo_schermo(s, s._cavallo.posizione_zona("zoccolo2"))
+	var r: Array = s._raggio(zoccolo)
+	vero(String(s._cavallo.zona(r[0], r[1])).begins_with("zoccolo"), "il dito sullo zoccolo tocca uno zoccolo")
+	var umore := int(c.bisogni.umore)
+	s._tocca(zoccolo)
+	uguali(Cure.conta(c, "zoccoli", gioco().oggi()), 1, "zoccoli puliti")
+	vero(int(c.bisogni.umore) >= umore, "umore non cala")
+	s._premi("zoccoli")
+	uguali(Cure.conta(c, "zoccoli", gioco().oggi()), 1, "una volta al giorno")
 	s.free()
 
 
@@ -61,12 +98,45 @@ func test_cibo_consuma_scorte() -> void:
 	var c: Dictionary = gioco().cavalli()[0]
 	c.bisogni.fame = 30
 	var s := _monta(CURA)
+	_pronta(s)
 	var fieno: int = gioco().scorta("fieno")
 	s._premi("fieno")
 	uguali(gioco().scorta("fieno"), fieno - 1, "un fieno in meno")
 	uguali(int(c.bisogni.fame), 70, "sazietà +40")
 	s._premi("zollette")
 	vero(String(s._messaggio.text).contains("mercato"), "senza zollette: messaggio")
+	s.free()
+
+
+func test_avena_al_massimo_due_al_giorno() -> void:
+	var c: Dictionary = gioco().cavalli()[0]
+	c.bisogni.fame = 10
+	c.bisogni.energia = 10
+	gioco().aggiungi_scorta("avena", 5)
+	var s := _monta(CURA)
+	_pronta(s)
+	var avena: int = gioco().scorta("avena")
+	for i in 3:
+		s._premi("avena")
+	uguali(gioco().scorta("avena"), avena - 2, "solo due avene consumate")
+	uguali(Cure.conta(c, "avena", gioco().oggi()), 2, "avena segnata due volte")
+	s.free()
+
+
+func test_acqua_riempie_il_secchio() -> void:
+	var c: Dictionary = gioco().cavalli()[0]
+	c.bisogni.sete = 20
+	var s := _monta(CURA)
+	_pronta(s)
+	s._premi("acqua")
+	uguali(int(c.bisogni.sete), 100, "ha bevuto")
+	s.free()
+
+
+func test_cura_senza_cavalli_non_si_rompe() -> void:
+	gioco().s.cavalli = []
+	var s := _monta(CURA)
+	vero(s.get_child_count() > 0, "schermata costruita anche vuota")
 	s.free()
 
 

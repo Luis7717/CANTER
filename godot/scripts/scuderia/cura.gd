@@ -1,14 +1,19 @@
 extends Control
-## Cura di un cavallo (arg {id}; senza arg il primo): spazzola, cibo, acqua, zoccoli, coccole, allenamento in piano.
-## La logica (effetti e limiti) è in Cure; qui ci sono disegno, tocchi e risposte del cavallo.
+## Cura di un cavallo in 3D (arg {id}; senza arg il primo): il box della scuderia con il cavallo vero al centro.
+## Trascina per girargli intorno, pizzica (o +/−) per avvicinarti. Spazzola = strofina sulle macchie di fango;
+## tocca uno zoccolo per pulirlo (alza la gamba), il muso per le coccole; cibo e acqua vanno nella mangiatoia e nel
+## secchio e il cavallo ci va a mangiare. Barre e tasti nel pannello in basso.
+## La logica (effetti e limiti giornalieri) è in Cure; qui ci sono scena, tocchi e risposte del cavallo.
 
 var arg: Dictionary = {}
 
-const ALTEZZA_PALCO := 262
-const SCALA_MAX := 0.95
-const RAGGIO_SPAZZOLA := 26.0
-const ALTEZZA_AZIONE := 56
+const ALTEZZA_AZIONE := 54
 const NOME_MAX := 18
+const SOGLIA_TOCCO := 14.0      # punti: sotto questo spostamento un tocco non è un trascinamento
+const TEMPO_TOCCO := 450        # ms
+const DURATA_PASTO := 3.2
+const POSTO_FANTINO := Vector3(-1.35, 0.0, -1.75)
+const DISTANZA_FANTINO := 0.7   # metri dalla linea di vista sotto cui il fantino non si mostra   # vicino alla testa, dal lato sinistro
 const AZIONI := [
 	["spazzola", "Spazzola"], ["acqua", "Acqua"], ["zoccoli", "Zoccoli"],
 	["fieno", "Fieno"], ["avena", "Avena"], ["carote", "Carote"],
@@ -16,7 +21,7 @@ const AZIONI := [
 ]
 ## Risposte del cavallo, scritte (scelta grafica: casualità libera).
 const RISPOSTE := {
-	"fieno": ["Mastica il fieno con calma.", "Affonda il muso nella rastrelliera."],
+	"fieno": ["Mastica il fieno con calma.", "Affonda il muso nella mangiatoia."],
 	"avena": ["Sbuffa e finisce l'avena in un attimo.", "Raspa contento con l'anteriore."],
 	"carote": ["Crunch. Orecchie dritte verso di te.", "Allunga il collo per la carota."],
 	"mele": ["Prende la mela con le labbra, delicato.", "Un nitrito basso, soddisfatto."],
@@ -30,24 +35,29 @@ const RISPOSTE := {
 }
 
 var _c: Dictionary = {}
-var _info: Label
-var _riga_nome: HBoxContainer
-var _riga_rinomina: HBoxContainer
-var _campo_nome: LineEdit
-var _titolo: Label
-var _palco: Control
-var _vista: CavalloVista
-var _sporco: ScuderiaSporco
+var _vista: SubViewportContainer
+var _camera: CameraOrbita
+var _box: ScuderiaBox3D
+var _cavallo: CavalloCura3D
+var _fantino: Node3D
+var _scia: ScuderiaScia
 var _segno: ScuderiaSpazzola
+var _titolo: Label
+var _info: Label
+var _campo_nome: LineEdit
+var _riga_rinomina: HBoxContainer
 var _pannello: VBoxContainer
+var _fondo: PanelContainer
 var _azioni: GridContainer
 var _tasti := {}
 var _scelta_allenamento: VBoxContainer
 var _messaggio: Label
 var _spazzolando := false
-var _premuto := false
-var _base_vista := Vector2.ZERO
-var _tw: Tween
+var _dita := {}            ## indice del dito → posizione
+var _trascina := ""        ## "ruota", "spazzola", "pizzica"
+var _mosso := 0.0
+var _inizio := 0
+var _pizzico := 0.0
 
 
 func _ready() -> void:
@@ -55,47 +65,142 @@ func _ready() -> void:
 	if _c.is_empty() and not Gioco.cavalli().is_empty():
 		_c = Gioco.cavalli()[0]
 	Stile.sfondo(self)
-	var v := Stile.colonna(self)
-	var testa := ScuderiaUi.intestazione(String(_c.get("nome", "Cura")), "scuderia")
-	_titolo = testa.get_child(1)
-	v.add_child(testa)
 	if _c.is_empty():
+		var v := Stile.colonna(self)
+		v.add_child(ScuderiaUi.intestazione("Cura", "scuderia"))
 		v.add_child(Stile.etichetta("Nessun cavallo in scuderia."))
 		return
-	_costruisci_nome(v)
-	_costruisci_palco(v)
-	_pannello = VBoxContainer.new()
-	var p := Stile.pannello()
-	p.add_child(_pannello)
-	v.add_child(p)
-	_costruisci_azioni(v)
-	_costruisci_allenamento(v)
-	_messaggio = Stile.etichetta("Tocca il muso per le coccole.", 15, Stile.CUOIO)
-	_messaggio.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_messaggio.custom_minimum_size = Vector2(0, 42)
-	v.add_child(_messaggio)
+	_costruisci_3d()
+	_costruisci_tocco()
+	_costruisci_hud()
 	_aggiorna()
+	get_tree().create_timer(0.4).timeout.connect(_azione_di_prova)
 
 
-# ---------------------------------------------------------------- costruzione
+func _process(_delta: float) -> void:
+	if _cavallo == null:
+		return
+	_camera.bersaglio = _cavallo.global_position + Vector3(0, 1.05, 0)
+	_box.aggiorna_pareti(_camera.global_position)
+	# il fantino si scansa (sparisce) quando sta tra la camera e il cavallo
+	var a := _camera.global_position
+	var b := _camera.bersaglio
+	var p := _fantino.global_position + Vector3(0, 1.0, 0)
+	var t := clampf((p - a).dot(b - a) / maxf((b - a).length_squared(), 0.001), 0.0, 1.0)
+	_fantino.visible = p.distance_to(a.lerp(b, t)) > DISTANZA_FANTINO
 
-func _costruisci_nome(v: VBoxContainer) -> void:
-	_riga_nome = HBoxContainer.new()
-	_riga_nome.add_theme_constant_override("separation", 8)
-	v.add_child(_riga_nome)
-	_info = Stile.etichetta("", 13, Stile.CUOIO)
-	_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_riga_nome.add_child(_info)
-	var rin := Stile.tasto("Rinomina", false)
-	rin.add_theme_font_size_override("font_size", 14)
-	rin.custom_minimum_size = Vector2(96, 44)
+
+# ---------------------------------------------------------------- scena 3D
+
+func _costruisci_3d() -> void:
+	_vista = SubViewportContainer.new()
+	_vista.stretch = true
+	_vista.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_vista.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_vista)
+	var vp := SubViewport.new()
+	vp.own_world_3d = true
+	vp.msaa_3d = Viewport.MSAA_2X
+	_vista.add_child(vp)
+	_box = ScuderiaBox3D.new()
+	vp.add_child(_box)
+	_box.nome_targa(String(_c.nome))
+	_box.livello_acqua(float(_c.bisogni.get("sete", 0)) / 100.0)
+	var f := Fantino.valido(Gioco.s.get("fantino", {}))
+	_cavallo = CavalloCura3D.new()
+	vp.add_child(_cavallo)
+	_cavallo.imposta(_c, Gioco.oggi(), Fantino.colore(f, "sottosella"))
+	_cavallo.prepara_macchie(Cure.macchie_iniziali(int(_c.bisogni.get("pulizia", 0))), hash([int(_c.id), Gioco.oggi()]))
+	# il fantino in piedi accanto al cavallo, girato verso di lui (Fantino3D quando il modulo Fantino è unito)
+	_fantino = FantinoSegnaposto.crea(f)
+	vp.add_child(_fantino)
+	_fantino.position = POSTO_FANTINO
+	_fantino.rotation.y = atan2(POSTO_FANTINO.x, POSTO_FANTINO.z) + PI
+	_camera = CameraOrbita.new()
+	vp.add_child(_camera)
+	_camera.current = true
+
+
+func _costruisci_tocco() -> void:
+	var t := Control.new()
+	t.name = "Tocco"
+	t.set_anchors_preset(Control.PRESET_FULL_RECT)
+	t.mouse_filter = Control.MOUSE_FILTER_STOP
+	t.gui_input.connect(_input_tocco)
+	add_child(t)
+	_scia = ScuderiaScia.new()
+	add_child(_scia)
+	_segno = ScuderiaSpazzola.new()
+	_segno.visible = false
+	add_child(_segno)
+
+
+# ---------------------------------------------------------------- HUD
+
+func _costruisci_hud() -> void:
+	var v := Stile.colonna(self, 44)
+	v.get_parent().mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_theme_constant_override("separation", 8)
+	v.add_child(_testata())
+	var spazio := Control.new()
+	spazio.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	spazio.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(spazio)
+	_zoom(spazio)
+	_messaggio = Stile.etichetta("Trascina per girargli intorno. Tocca il muso per le coccole.", 15, Stile.INCHIOSTRO)
+	_messaggio.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_messaggio.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vetro := _vetro()
+	vetro.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vetro.add_child(_messaggio)
+	v.add_child(vetro)
+	_fondo = Stile.pannello()
+	_fondo.mouse_filter = Control.MOUSE_FILTER_STOP
+	var dentro := VBoxContainer.new()
+	dentro.add_theme_constant_override("separation", 8)
+	_fondo.add_child(dentro)
+	_pannello = VBoxContainer.new()
+	dentro.add_child(_pannello)
+	_costruisci_azioni(dentro)
+	_costruisci_allenamento(dentro)
+	v.add_child(_fondo)
+	_fondo.item_rect_changed.connect(_adatta_vista)
+
+
+func _vetro() -> PanelContainer:
+	## Pannello crema semitrasparente sopra la scena (testo leggibile anche sul legno scuro).
+	var p := PanelContainer.new()
+	var sb := ScuderiaUi.fondo_carta(Color(Stile.CARTA, 0.88), 12)
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	p.add_theme_stylebox_override("panel", sb)
+	return p
+
+
+func _testata() -> PanelContainer:
+	var p := _vetro()
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 2)
+	p.add_child(col)
+	var testa := ScuderiaUi.intestazione(String(_c.nome), "scuderia")
+	_titolo = testa.get_child(1)
+	var vuoto: Control = testa.get_child(2)
+	var rin := Stile.tasto("Nome", false)
+	rin.add_theme_font_size_override("font_size", 13)
+	rin.custom_minimum_size = vuoto.custom_minimum_size + Vector2(0, ScuderiaUi.LATO_INDIETRO)
 	rin.pressed.connect(_apri_rinomina)
-	_riga_nome.add_child(rin)
-
+	testa.remove_child(vuoto)
+	vuoto.queue_free()
+	testa.add_child(rin)
+	col.add_child(testa)
+	_info = Stile.etichetta("", 13, Stile.CUOIO_SCURO)
+	_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_info)
 	_riga_rinomina = HBoxContainer.new()
 	_riga_rinomina.add_theme_constant_override("separation", 8)
 	_riga_rinomina.visible = false
-	v.add_child(_riga_rinomina)
+	col.add_child(_riga_rinomina)
 	_campo_nome = LineEdit.new()
 	_campo_nome.max_length = NOME_MAX
 	_campo_nome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -107,43 +212,30 @@ func _costruisci_nome(v: VBoxContainer) -> void:
 	ok.custom_minimum_size = Vector2(88, 44)
 	ok.pressed.connect(_salva_nome)
 	_riga_rinomina.add_child(ok)
+	return p
 
 
-func _costruisci_palco(v: VBoxContainer) -> void:
-	_palco = Control.new()
-	_palco.custom_minimum_size = Vector2(0, ALTEZZA_PALCO)
-	_palco.clip_contents = true
-	_palco.mouse_filter = Control.MOUSE_FILTER_STOP
-	_palco.gui_input.connect(_tocco_palco)
-	v.add_child(_palco)
-	var fondo := Panel.new()
-	fondo.set_anchors_preset(Control.PRESET_FULL_RECT)
-	fondo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sb := ScuderiaUi.fondo_carta(Stile.CARTA_SCURA.lerp(Stile.CARTA, 0.45))
-	fondo.add_theme_stylebox_override("panel", sb)
-	_palco.add_child(fondo)
-	var paglia := ColorRect.new()
-	paglia.color = Color(0.86, 0.76, 0.52, 0.55)
-	paglia.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_palco.add_child(paglia)
+func _zoom(spazio: Control) -> void:
+	## "+" e "−" sul bordo destro, per chi non pizzica.
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	col.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	col.position = Vector2(-Stile.TASTO_ALTEZZA, -Stile.TASTO_ALTEZZA)
+	col.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	spazio.add_child(col)
+	for coppia in [["+", 1.25], ["−", 0.8]]:
+		var t := Stile.tasto(coppia[0], false)
+		t.custom_minimum_size = Vector2(Stile.TASTO_ALTEZZA, Stile.TASTO_ALTEZZA)
+		t.add_theme_font_size_override("font_size", 26)
+		var f: float = coppia[1]
+		t.pressed.connect(func(): _camera.avvicina(f))
+		col.add_child(t)
 
-	_vista = CavalloVista.new()
-	_vista.imposta(_c, Gioco.oggi())
-	_palco.add_child(_vista)
-	_sporco = ScuderiaSporco.new()
-	_vista.add_child(_sporco)
-	_sporco.prepara(_vista, Cure.macchie_iniziali(int(_c.bisogni.get("pulizia", 0))), hash([int(_c.id), Gioco.oggi()]))
-	_segno = ScuderiaSpazzola.new()
-	_segno.visible = false
-	_palco.add_child(_segno)
-	_palco.resized.connect(func():
-		var r := _vista.rettangolo()
-		var sc := minf(SCALA_MAX, (_palco.size.y - 24.0) / r.size.y)
-		_vista.scale = Vector2(sc, sc)
-		_base_vista = Vector2(_palco.size.x * 0.5 - (r.position.x + r.size.x * 0.5) * sc, _palco.size.y - 16.0)
-		_vista.position = _base_vista
-		paglia.position = Vector2(0, _palco.size.y - 22.0)
-		paglia.size = Vector2(_palco.size.x, 22.0))
+
+func _adatta_vista() -> void:
+	## La scena 3D finisce poco sotto il bordo del pannello: meno pixel da disegnare e il cavallo resta al centro.
+	var fondo := _fondo.get_global_rect().position.y - get_global_rect().position.y
+	_vista.offset_bottom = -(size.y - fondo - 24.0)
 
 
 func _costruisci_azioni(v: VBoxContainer) -> void:
@@ -171,8 +263,8 @@ func _tasto_azione(testo: String, principale: bool) -> Button:
 		if sb:
 			sb.content_margin_left = 4
 			sb.content_margin_right = 4
-			sb.content_margin_top = 4
-			sb.content_margin_bottom = 4
+			sb.content_margin_top = 3
+			sb.content_margin_bottom = 3
 	return t
 
 
@@ -204,7 +296,7 @@ func _costruisci_allenamento(v: VBoxContainer) -> void:
 func _aggiorna() -> void:
 	var oggi := Gioco.oggi()
 	_titolo.text = String(_c.nome)
-	_info.text = "%s\n%s" % [SchedaCavallo.riga(_c, oggi), Cavallo.mantello(_c, oggi).nome]
+	_info.text = "%s · %s" % [SchedaCavallo.riga(_c, oggi), Cavallo.mantello(_c, oggi).nome]
 	for f in _pannello.get_children():
 		f.queue_free()
 	_pannello.add_child(ScuderiaUi.griglia_bisogni(_c, 3, 13))
@@ -222,6 +314,7 @@ func _aggiorna() -> void:
 	if _spazzolando:
 		_tasti.spazzola.text = "Fine\nspazzola"
 		_tasti.spazzola.modulate.a = 1.0
+	_cavallo.aggiorna_sporco(int(_c.bisogni.get("pulizia", 0)))
 
 
 func _dettaglio(azione: String) -> String:
@@ -229,7 +322,7 @@ func _dettaglio(azione: String) -> String:
 		return "%d in scorta" % Gioco.scorta(Cure.SCORTA[azione])
 	match azione:
 		"spazzola":
-			var n := _sporco.macchie.size()
+			var n := _cavallo.macchie.size()
 			return "lucido" if n == 0 else "%d macchi%s" % [n, "a" if n == 1 else "e"]
 		"acqua":
 			return "secchio"
@@ -242,7 +335,136 @@ func _dettaglio(azione: String) -> String:
 
 func _di(testo: String, errore: bool = false) -> void:
 	_messaggio.text = testo
-	_messaggio.add_theme_color_override("font_color", Stile.ROSSO if errore else Stile.CUOIO)
+	_messaggio.add_theme_color_override("font_color", Stile.ROSSO if errore else Stile.INCHIOSTRO)
+
+
+func _schermo(p: Vector3) -> Vector2:
+	## Da un punto 3D a coordinate di questa schermata (per le scritte fluttuanti).
+	return _vista.position + _camera.unproject_position(p)
+
+
+func _scritte(delta: Dictionary, dove: Vector2) -> void:
+	var righe := Cure.descrivi(delta)
+	for i in righe.size():
+		var col := Stile.ROSSO if String(righe[i]).begins_with("-") else Stile.VERDE
+		ScuderiaUi.scritta_fluttuante(self, righe[i], dove + Vector2(-16 + 32 * (i % 2), -10 - i * 28), col, i * 0.22)
+
+
+func _rispondi(chiave: String) -> void:
+	var lista: Array = RISPOSTE.get(chiave, [""])
+	_di(String(lista[randi() % lista.size()]))
+
+
+# ---------------------------------------------------------------- tocchi: girare, pizzicare, strofinare, toccare
+
+func _input_tocco(ev: InputEvent) -> void:
+	if ev is InputEventScreenTouch:
+		_dito(ev.index, ev.position, ev.pressed)
+	elif ev is InputEventScreenDrag:
+		_trascinato(ev.index, ev.position, ev.relative)
+	elif ev is InputEventMagnifyGesture:
+		_camera.avvicina(ev.factor)
+	elif ev is InputEventMouseButton and ev.pressed:
+		if ev.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_camera.avvicina(1.1)
+		elif ev.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_camera.avvicina(1.0 / 1.1)
+
+
+func _dito(indice: int, pos: Vector2, giu: bool) -> void:
+	if giu:
+		_dita[indice] = pos
+		if _dita.size() == 1:
+			_mosso = 0.0
+			_inizio = Time.get_ticks_msec()
+			_trascina = "spazzola" if _spazzolando and _sul_cavallo(pos) else "ruota"
+			if _trascina == "spazzola":
+				_strofina(pos)
+		elif _dita.size() == 2:
+			_trascina = "pizzica"
+			_pizzico = _distanza_dita()
+		return
+	var era_tocco := _dita.size() == 1 and _trascina == "ruota" and _mosso < SOGLIA_TOCCO \
+		and Time.get_ticks_msec() - _inizio < TEMPO_TOCCO
+	_dita.erase(indice)
+	if era_tocco:
+		_tocca(pos)
+	if _dita.is_empty():
+		_trascina = ""
+		_segno.visible = false
+		_scia.interrompi()
+
+
+func _trascinato(indice: int, pos: Vector2, rel: Vector2) -> void:
+	_dita[indice] = pos
+	_mosso += rel.length()
+	match _trascina:
+		"pizzica":
+			var d := _distanza_dita()
+			if _pizzico > 1.0 and d > 1.0:
+				_camera.avvicina(d / _pizzico)
+			_pizzico = d
+		"spazzola":
+			_strofina(pos)
+		"ruota":
+			_camera.ruota(rel)
+
+
+func _distanza_dita() -> float:
+	var p: Array = _dita.values()
+	return (p[0] as Vector2).distance_to(p[1]) if p.size() >= 2 else 0.0
+
+
+func _raggio(pos: Vector2) -> Array:
+	## [origine, direzione] del raggio della camera sotto il dito (coordinate della schermata).
+	var locale := pos - _vista.position
+	return [_camera.project_ray_origin(locale), _camera.project_ray_normal(locale)]
+
+
+func _sul_cavallo(pos: Vector2) -> bool:
+	var r := _raggio(pos)
+	return _cavallo.zona(r[0], r[1]) != ""
+
+
+func _tocca(pos: Vector2) -> void:
+	## Un tocco breve sulla scena: muso = coccole, zoccolo = pulizia, secchio = acqua.
+	var r := _raggio(pos)
+	var z := _cavallo.zona(r[0], r[1])
+	if z == "":
+		match _box.zona(r[0], r[1]):
+			"secchio":
+				_premi("acqua")
+			"mangiatoia":
+				_di("La mangiatoia: scegli fieno, avena o un premio qui sotto.")
+		return
+	if z == "muso":
+		_coccole()
+	elif z.begins_with("zoccolo"):
+		_zoccoli(int(z.right(1)))
+	else:
+		_di("Sbuffa tranquillo. Per le coccole, tocca il muso.")
+
+
+func _strofina(pos: Vector2) -> void:
+	## Il dito passa sul cavallo con la spazzola: le macchie vicine vengono via.
+	_segno.visible = true
+	_segno.position = pos
+	_scia.aggiungi(pos)
+	var tolte := _cavallo.togli_macchie(_camera, pos - _vista.position)
+	if tolte.is_empty():
+		return
+	for s in tolte:
+		var dove: Vector2 = s + _vista.position
+		_scia.stacca(dove)
+		var delta := Cure.togli_macchia(_c, _cavallo.macchie.size(), Gioco.oggi())
+		_scritte(delta, dove)
+	Gioco.salva()
+	if _cavallo.macchie.is_empty():
+		_spazzolando = false
+		_segno.visible = false
+		_rispondi("spazzola")
+		_cavallo.per_un_po("testa_bassa", 1.2)
+	_aggiorna()
 
 
 # ---------------------------------------------------------------- azioni
@@ -253,10 +475,13 @@ func _premi(azione: String) -> void:
 		_attiva_spazzola(not _spazzolando)
 		return
 	_attiva_spazzola(false)
+	if azione == "zoccoli":
+		_zoccoli(2)
+		return
 	var no := Cure.motivo_no(_c, azione, oggi, Gioco.s.scorte)
 	if no != "":
 		_di(no, true)
-		_muovi("no")
+		_cavallo.scuoti_testa()
 		return
 	if azione == "allenamento":
 		_mostra_allenamento(true)
@@ -266,19 +491,57 @@ func _premi(azione: String) -> void:
 		return
 	var troppo := azione == "zollette" and Cure.conta(_c, "zollette", oggi) >= Cure.ZOLLETTE_BUONE
 	var delta := Cure.applica(_c, azione, oggi)
-	_fatto(delta, "troppo" if troppo else azione)
-	_muovi("no" if troppo else ("mangia" if Cure.SCORTA.has(azione) or azione == "acqua" else "contento"))
-
-
-func _fatto(delta: Dictionary, chiave_risposta: String) -> void:
 	Gioco.salva()
-	var righe := Cure.descrivi(delta)
-	var origine := _palco.get_global_rect().position - get_global_rect().position
-	for i in righe.size():
-		var col := Stile.ROSSO if String(righe[i]).begins_with("-") else Stile.VERDE
-		ScuderiaUi.scritta_fluttuante(self, righe[i], origine + Vector2(_palco.size.x * (0.35 + 0.3 * (i % 2)), 70 + i * 8), col, i * 0.22)
-	var lista: Array = RISPOSTE.get(chiave_risposta, [""])
-	_di(String(lista[randi() % lista.size()]))
+	_rispondi("troppo" if troppo else azione)
+	if troppo:
+		_cavallo.scuoti_testa()
+		_scritte(delta, _schermo(_cavallo.posizione_zona("muso")))
+	else:
+		_va_a_mangiare(azione, delta)
+	_aggiorna()
+
+
+func _va_a_mangiare(azione: String, delta: Dictionary) -> void:
+	var secchio := azione == "acqua"
+	var punto := _box.punto_secchio() if secchio else _box.punto_mangiatoia()
+	if secchio:
+		_box.livello_acqua(1.0, true)
+	else:
+		_box.riempi(azione)
+	_cavallo.vai_a_mangiare(punto, DURATA_PASTO, _box.global_position)
+	_scritte(delta, _schermo(punto + Vector3(0, 0.5, 0)))
+	_cavallo.arrivato.connect(func():
+		if not secchio:
+			_box.svuota(DURATA_PASTO), CONNECT_ONE_SHOT)
+
+
+func _coccole() -> void:
+	var no := Cure.motivo_no(_c, "coccole", Gioco.oggi())
+	if no != "":
+		_di(no, true)
+		return
+	var delta := Cure.applica(_c, "coccole", Gioco.oggi())
+	Gioco.salva()
+	_rispondi("coccole")
+	_cavallo.per_un_po("testa_bassa", 1.8)
+	_scritte(delta, _schermo(_cavallo.posizione_zona("muso")))
+	_aggiorna()
+
+
+func _zoccoli(gamba: int) -> void:
+	var no := Cure.motivo_no(_c, "zoccoli", Gioco.oggi())
+	if no != "":
+		_di(no, true)
+		return
+	var delta := Cure.applica(_c, "zoccoli", Gioco.oggi())
+	Gioco.salva()
+	_rispondi("zoccoli")
+	_cavallo.alza_zampa(gamba)
+	var dove := _cavallo.posizione_zona("zoccolo%d" % gamba)
+	# la camera va di lato, dalla parte della gamba, per vederla alzarsi
+	var lato := -1.0 if gamba % 2 == 0 else 1.0
+	_camera.mira(_cavallo.to_global(Vector3(lato * 3.0, 0.0, -0.5 if gamba >= 2 else 0.6)), 4.2, 10.0)
+	_scritte(delta, _schermo(dove + Vector3(0, 0.6, 0)))
 	_aggiorna()
 
 
@@ -303,102 +566,34 @@ func _allena(stat: String) -> void:
 		_di(no, true)
 		return
 	var r := Cure.allena_in_piano(_c, stat, Gioco.oggi())
-	var delta := {"energia": int(r.energia)}
-	_fatto(delta, "allenamento")
+	Gioco.salva()
+	_rispondi("allenamento")
+	var testa := _schermo(_cavallo.posizione_zona("collo"))
+	_scritte({"energia": int(r.energia)}, testa)
 	var nome_stat: String = Cavallo.NOMI_STATS[stat]
-	var origine := _palco.get_global_rect().position - get_global_rect().position
 	if int(r.punti) > 0:
-		ScuderiaUi.scritta_fluttuante(self, "+%d %s" % [int(r.punti), nome_stat.to_lower()], origine + Vector2(_palco.size.x * 0.5, 40), Stile.ORO, 0.3)
+		ScuderiaUi.scritta_fluttuante(self, "+%d %s" % [int(r.punti), nome_stat.to_lower()], testa + Vector2(0, -40), Stile.ORO, 0.3)
 	else:
 		_di("%s ha raggiunto il suo potenziale in %s." % [_c.nome, nome_stat.to_lower()])
-	_muovi("contento")
+	_cavallo.per_un_po("testa_bassa", 1.0)
+	_aggiorna()
 
-
-# ---------------------------------------------------------------- spazzola e coccole
 
 func _attiva_spazzola(si: bool) -> void:
 	if si:
 		var no := Cure.motivo_no(_c, "spazzola", Gioco.oggi())
-		if no != "" or _sporco.macchie.is_empty():
+		if no != "" or _cavallo.macchie.is_empty():
 			_di(no if no != "" else "Il mantello è già lucido.", true)
 			return
-		_di("Strofina il mantello col dito per togliere lo sporco.")
+		_di("Strofina col dito sulle macchie di fango. Gira intorno al cavallo per trovarle tutte.")
 	_spazzolando = si
 	_segno.visible = false
-	_premuto = false
 	_aggiorna()
-
-
-func _tocco_palco(ev: InputEvent) -> void:
-	if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
-		_premuto = ev.pressed
-		if _spazzolando:
-			_segno.visible = ev.pressed
-			_segno.position = ev.position
-			if ev.pressed:
-				_strofina(ev.position)
-		elif ev.pressed:
-			_tocca_cavallo(ev.position)
-	elif ev is InputEventMouseMotion and _premuto and _spazzolando:
-		_segno.position = ev.position
-		_strofina(ev.position)
-
-
-func _locale(pos_palco: Vector2) -> Vector2:
-	return _vista.to_local(_palco.get_global_transform() * pos_palco)
-
-
-func _strofina(pos_palco: Vector2) -> void:
-	var p := _locale(pos_palco)
-	if not _vista.contiene(p):
-		return
-	var tolte := _sporco.togli_vicino(p, RAGGIO_SPAZZOLA)
-	if tolte == 0:
-		return
-	var origine := _palco.get_global_rect().position - get_global_rect().position
-	for i in tolte:
-		var delta := Cure.togli_macchia(_c, _sporco.macchie.size(), Gioco.oggi())
-		var righe := Cure.descrivi(delta)
-		for j in righe.size():
-			ScuderiaUi.scritta_fluttuante(self, righe[j], origine + pos_palco + Vector2(0, -20 - j * 6), Stile.VERDE, j * 0.2)
-	Gioco.salva()
-	if _sporco.macchie.is_empty():
-		_spazzolando = false
-		_segno.visible = false
-		var lista: Array = RISPOSTE.spazzola
-		_di(String(lista[randi() % lista.size()]))
-		_muovi("contento")
-	_aggiorna()
-
-
-func _sul_muso(p: Vector2) -> bool:
-	## Testa = parte alta e anteriore dell'ingombro (il cavallo guarda a destra).
-	var r := _vista.rettangolo()
-	var x := -p.x if _vista.guarda_sinistra else p.x
-	return _vista.contiene(p) and x > r.position.x + r.size.x * 0.62 and p.y < r.position.y + r.size.y * 0.5
-
-
-func _tocca_cavallo(pos_palco: Vector2) -> void:
-	var p := _locale(pos_palco)
-	if not _vista.contiene(p):
-		return
-	if not _sul_muso(p):
-		_di("Sbuffa tranquillo. Per le coccole, tocca il muso.")
-		_muovi("orecchie")
-		return
-	var no := Cure.motivo_no(_c, "coccole", Gioco.oggi())
-	if no != "":
-		_di(no, true)
-		_muovi("orecchie")
-		return
-	var delta := Cure.applica(_c, "coccole", Gioco.oggi())
-	_fatto(delta, "coccole")
-	_muovi("coccole")
 
 
 func _apri_rinomina() -> void:
 	_campo_nome.text = String(_c.nome)
-	_riga_nome.visible = false
+	_info.visible = false
 	_riga_rinomina.visible = true
 	_campo_nome.grab_focus()
 
@@ -409,40 +604,44 @@ func _salva_nome() -> void:
 		_c.nome = nuovo
 		Gioco.salva()
 		Gioco.cambiato.emit()
+		_box.nome_targa(nuovo)
 	_riga_rinomina.visible = false
-	_riga_nome.visible = true
+	_info.visible = true
 	_aggiorna()
 
 
-# ---------------------------------------------------------------- movimento del cavallo
-
-func _muovi(tipo: String) -> void:
-	## Piccolo movimento del nodo (la vista anima solo il corpo); usa le aggiunte di CavalloVista se ci sono.
-	if _tw and _tw.is_valid():
-		_tw.kill()
-	_vista.position = _base_vista
-	_vista.rotation = 0.0
-	if "testa_bassa" in _vista and tipo in ["mangia", "coccole"]:
-		_vista.set("testa_bassa", true)
-		get_tree().create_timer(1.2).timeout.connect(func():
-			if is_instance_valid(_vista):
-				_vista.set("testa_bassa", false))
-	if _vista.has_method("reagisci"):
-		_vista.call("reagisci", tipo)
-	_tw = create_tween()
-	match tipo:
-		"mangia":
-			_tw.tween_property(_vista, "position:y", _base_vista.y + 4.0, 0.25)
-			_tw.tween_property(_vista, "position:y", _base_vista.y, 0.35)
-		"contento":
-			_tw.tween_property(_vista, "position:y", _base_vista.y - 12.0, 0.16).set_ease(Tween.EASE_OUT)
-			_tw.tween_property(_vista, "position:y", _base_vista.y, 0.22).set_ease(Tween.EASE_IN)
+func _azione_di_prova() -> void:
+	## Solo per le foto di prova: -- --azione=spazzola|zoccoli|coccole|fieno|acqua  --giro=GRADI  --vicino=FATTORE
+	var a := {}
+	for x in OS.get_cmdline_user_args():
+		var p := x.trim_prefix("--").split("=", true, 1)
+		a[p[0]] = p[1] if p.size() > 1 else "1"
+	if a.has("giro"):
+		_camera.giro = deg_to_rad(float(a.giro))
+	if a.has("vicino"):
+		_camera.avvicina(float(a.vicino))
+	if a.has("conta"):
+		get_tree().create_timer(1.0).timeout.connect(func():
+			var vp := _vista.get_child(0) as SubViewport
+			print("CURA triangoli: ", vp.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME),
+				" + ombre ", vp.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME),
+				" disegni ", vp.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)))
+	match String(a.get("azione", "")):
+		"spazzola":
+			_premi("spazzola")
+			if not _cavallo.macchie.is_empty():
+				var m := _cavallo.macchie[0]
+				for x in _cavallo.macchie:
+					if x.global_position.y > m.global_position.y:
+						m = x
+				_camera.mira(m.global_position + m.global_basis.y * 2.0, 3.6, 14.0)
+				_camera.subito()
+				var s := _camera.unproject_position(m.global_position) + _vista.position
+				for k in 6:
+					_strofina(s + Vector2(-40 + k * 14, sin(k) * 8))
+		"zoccoli":
+			_zoccoli(2)
 		"coccole":
-			_tw.tween_property(_vista, "rotation", -0.04, 0.3)
-			_tw.tween_property(_vista, "rotation", 0.0, 0.4)
-		"no":
-			for dx in [-6.0, 6.0, -4.0, 0.0]:
-				_tw.tween_property(_vista, "position:x", _base_vista.x + dx, 0.06)
-		_:
-			_tw.tween_property(_vista, "rotation", 0.02, 0.12)
-			_tw.tween_property(_vista, "rotation", 0.0, 0.12)
+			_coccole()
+		"fieno", "acqua", "carote":
+			_premi(String(a.azione))
