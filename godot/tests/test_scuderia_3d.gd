@@ -19,7 +19,8 @@ func _materiale_ciocche(c3: Node3D) -> ShaderMaterial:
 
 func test_criniera_sostituisce_il_blocco_dei_crini() -> void:
 	var c3 := _cavallo3d()
-	c3.add_child(Criniera3D.new())
+	# la criniera la mette già Cavallo3D in _ready; un frame per prendere i colori del mantello
+	(c3.get_children().filter(func(n): return n is Criniera3D)[0] as Node)._process(0.016)
 	var trovate := c3.find_children("Ciocche", "MeshInstance3D", true, false)
 	uguali(trovate.size(), 1, "una mesh di ciocche")
 	var ciocche: MeshInstance3D = trovate[0]
@@ -36,7 +37,8 @@ func test_criniera_bianca_nel_tobiano_e_nuovo_colore() -> void:
 	var c: Dictionary = gioco().cavalli()[0].duplicate(true)
 	c.geni["TO"] = ["TO", "n"]
 	var c3 := _cavallo3d(c)
-	c3.add_child(Criniera3D.new())
+	# la criniera la mette già Cavallo3D in _ready; un frame per prendere i colori del mantello
+	(c3.get_children().filter(func(n): return n is Criniera3D)[0] as Node)._process(0.016)
 	vero(float(_materiale_ciocche(c3).get_shader_parameter("bianco")) > 0.0, "tobiano: ciocche bianche")
 	var altro: Dictionary = gioco().cavalli()[0].duplicate(true)
 	altro.geni["TO"] = ["n", "n"]

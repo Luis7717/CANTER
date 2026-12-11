@@ -58,6 +58,7 @@ func _ready() -> void:
 	if not cavallo.is_empty():
 		_applica_mantello()
 	andatura(andatura_attuale)
+	add_child(Criniera3D.new())  # criniera e coda a ciocche (nasconde il blocco del modello, segue il mantello)
 
 
 func imposta(c: Dictionary, oggi: int = -1) -> void:
@@ -129,23 +130,23 @@ func punto(osso: String, nel_modello: Vector3, nome: String = "") -> Marker3D:
 
 
 func sella(visibile: bool, sottosella: Color = Color(0.16, 0.30, 0.22)) -> void:
-	## Sella inglese stilizzata con sottosella colorato (i colori della scuderia del fantino).
+	## Sella inglese (Sella3D: staffe, sottosella nei colori della scuderia del fantino).
 	var att := attacco("Torso2")
 	var vecchia := att.get_node_or_null("Sella")
 	if vecchia:
-		vecchia.queue_free()
-	if not visibile:
-		return
-	var s := Node3D.new()
-	s.name = "Sella"
-	att.add_child(s)
-	s.transform = _locale_all_osso("Torso2", _modello_a_mondo(PUNTO_SELLA))
-	s.add_child(_pezzo(BoxMesh, Vector3(0.72, 0.035, 0.74), Vector3(0, -0.03, 0), sottosella, 0.9))      # sottosella
-	s.add_child(_pezzo(BoxMesh, Vector3(0.40, 0.07, 0.50), Vector3(0, 0.03, 0.02), COLORE_CUOIO, 0.45))  # seduta
-	s.add_child(_pezzo(BoxMesh, Vector3(0.34, 0.12, 0.08), Vector3(0, 0.08, -0.23), COLORE_CUOIO, 0.45)) # arcione
-	s.add_child(_pezzo(BoxMesh, Vector3(0.36, 0.10, 0.07), Vector3(0, 0.07, 0.26), COLORE_CUOIO, 0.45))  # paletta
-	for lato in [-1.0, 1.0]:
-		s.add_child(_pezzo(BoxMesh, Vector3(0.03, 0.40, 0.26), Vector3(0.355 * lato, -0.2, -0.02), COLORE_CUOIO, 0.5))  # quartieri
+		vecchia.free()
+	if visibile:
+		att.add_child(Sella3D.crea(self, sottosella))
+
+
+func briglia(visibile: bool, capezza := false, colore := Briglia3D.CUOIO) -> void:
+	## Testiera con frontalino e morso (o capezza in scuderia).
+	var att := attacco("Head")
+	var vecchia := att.get_node_or_null("Briglia")
+	if vecchia:
+		vecchia.free()
+	if visibile:
+		att.add_child(Briglia3D.crea(self, capezza, colore))
 
 
 const PUNTO_SELLA := Vector3(0.0, 3.46, 0.05)    # sul dorso, coordinate del modello originale
@@ -164,19 +165,6 @@ func _locale_all_osso(osso: String, nel_mondo: Vector3) -> Transform3D:
 func _modello_a_mondo(p: Vector3) -> Vector3:
 	# il modello importato ha la radice ruotata/scalata: le coordinate "del modello" sono quelle del suo nodo radice
 	return _modello.global_transform * p
-
-
-func _pezzo(tipo, misura: Vector3, pos: Vector3, colore: Color, ruvido: float) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var m: PrimitiveMesh = tipo.new()
-	m.size = misura
-	mi.mesh = m
-	mi.position = pos
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = colore
-	mat.roughness = ruvido
-	mi.material_override = mat
-	return mi
 
 
 # ---------------------------------------------------------------- interni

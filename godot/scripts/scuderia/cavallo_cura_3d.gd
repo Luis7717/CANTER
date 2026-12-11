@@ -33,7 +33,6 @@ var _materiale_fango_chiaro: StandardMaterial3D
 func _ready() -> void:
 	c3 = Cavallo3D.new()
 	add_child(c3)
-	c3.add_child(Criniera3D.new())
 	_zampa = ZampaAlzata.new()
 	var sk := FormaCavallo.scheletro(c3)
 	sk.add_child(_zampa)

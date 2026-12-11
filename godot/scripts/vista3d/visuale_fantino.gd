@@ -58,6 +58,7 @@ func imposta(c: Dictionary, fantino: Dictionary) -> void:
 	cavallo3d.imposta(c)
 	var f := Fantino.valido(fantino)
 	cavallo3d.sella(true, Fantino.colore(f, "sottosella"))
+	cavallo3d.briglia(true)
 	_colora_mani(f)
 
 
